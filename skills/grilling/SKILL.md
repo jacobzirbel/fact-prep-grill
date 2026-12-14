@@ -67,8 +67,9 @@ Write each question plain, as above: a `G <title>` line, body lines (options sta
 
 Don't number new facts or questions, and don't box facts; the script numbers them, prints the numbers, and gives each fact a `[ ]` box. Only the user ticks a box. Write a number only to point at something that already exists, as `(G2)`, `(replaces F23)`, `G1` and `F15` do above.
 
-- An answer is a fact ending in its question: `(G2)`.
+- An answer is a fact ending in its question: `(G2)`. Every answer cites its question, even when it also replaces a fact.
 - An override ends in `(replaces Fn)`, last on the line. The script strikes the old fact.
+- An answer that also overrides a fact carries both, the question first: `(G2) (replaces F23)`.
 - "pm question": an `@pm` line, `G1 <title> [<recommendation>]`. Copy the title and the `➡️` recommendation from grilling.md; don't reword them. The script logs it to `pm-questions.md`, the list the user takes to the product manager, and the status line shows it as waiting on PM. Leave branches that depend on it open. The PM's answer arrives later as an ordinary answer.
 - A question an earlier answer made moot: a fact saying why, ending in its number: `(G4)`. Otherwise it stays open.
 - "out of scope": an `@oos` line. For a question or fact, only its number (`G1`, `F15`): the script closes the question, or marks the fact `(out of scope)`, and logs it to `out-of-scope.md`. For anything else, the item in a few words.

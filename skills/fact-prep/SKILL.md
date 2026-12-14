@@ -31,6 +31,7 @@ Write new facts and questions without numbers or boxes. The script numbers them 
 Say the user's last reply was:
 
 ```
+ANSWER Q2 no, the cap resets on login, so F9 is wrong
 ANSWER Q3 pm question
 ANSWER Q4 yes
 ANSWER Q5 out of scope
@@ -44,6 +45,7 @@ This call records that reply, adds one new finding, and asks three new questions
 ```
 bash ~/.claude/skills/fact-prep/prep.sh <task folder>/.prep/<ticket> <<'EOF'
 @facts
+- The retry cap resets on login. (Q2) (replaces F9)
 - Retries live in the client. (Q4)
 - Auth tokens expire after 1h. (src: config/auth.ts:40-45)
 - Retries are per-user. (replaces F12)
@@ -74,8 +76,9 @@ Include only the sections you need. Keep `'EOF'` quoted. If the script refuses, 
 One fact per line, starting with `- `. The user reviews every fact you write, and either ticks it or corrects it. Until then the status line lists it as `Unconfirmed:`.
 
 - A finding from a lookup cites its lines: `(src: file:lines)`.
-- An answer ends in its question: `(Q6)`.
+- An answer ends in its question: `(Q6)`. Every answer cites its question, even when it also replaces a fact; grilling follows `(Q6)` back to the question.
 - A correction ends in `(replaces F12)`, always last on the line.
+- An answer that also corrects a fact carries both, the question first: `(Q6) (replaces F12)`.
 - A likely answer you didn't look up is written like any other fact. Write one only if getting it wrong would cost rework or a wrong result.
 
 Each fact is one line, specific, and could be proven wrong. If your reading of the goal is non-trivial, make it the first fact. Never restate a fact.
@@ -103,7 +106,7 @@ Record everything under `To record:` in your next call, whether it came from `< 
 
 In chat, the user replies like the reply under Writing. Record each line, from chat or from `To record:`:
 
-- Answer: a fact ending in `(Q4)`.
+- Answer: a fact ending in `(Q4)`. If the answer also makes a fact wrong, one fact ending in `(Q4) (replaces F12)`.
 - Correction: act on it as written. Don't look up a correction that already gives the content.
   - If it gives the right content: a new fact with that content, ending in `(replaces F12)`.
   - If it asks you to look again: look, then write what you found as a new fact with its `(src: ...)`, ending in `(replaces F12)`.
