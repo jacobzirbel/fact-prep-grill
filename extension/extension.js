@@ -22,6 +22,8 @@ let busy = false;             // an edit is running; ignore clicks until it's do
 let generation = 0;           // only the newest refresh may land
 let nonce = '';               // per panel, so an unchanged page can skip re-rendering
 let html = '';                // the page last rendered
+/** @type {string | null} */
+let lastSeen = null;          // the last ticket a tab or editor showed
 /** @type {vscode.StatusBarItem} */
 let bar;
 
@@ -42,14 +44,36 @@ function activate(context) {
   watcher.onDidDelete(changed);
   context.subscriptions.push(watcher);
   context.subscriptions.push(vscode.window.onDidChangeActiveTextEditor(() => { if (!panel) refresh(); }));
+  context.subscriptions.push(vscode.window.tabGroups.onDidChangeTabs(() => { if (!panel) refresh(); }));
   refresh();
 }
 
-/** The ticket the status bar follows: the panel's, else the active editor's. */
+/**
+ * The ticket of the file in view. activeTextEditor alone misses it when the
+ * Prep panel has focus, or when the file is open in a preview or custom
+ * editor, so the active tab comes first and visible editors last.
+ */
+function ticketInView() {
+  /** @type {any} */
+  const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
+  const uris = [];
+  if (input?.uri) uris.push(input.uri);           // text, custom and notebook editors
+  if (input?.modified) uris.push(input.modified); // diff editors
+  if (vscode.window.activeTextEditor) uris.push(vscode.window.activeTextEditor.document.uri);
+  for (const e of vscode.window.visibleTextEditors) uris.push(e.document.uri);
+  for (const u of uris) {
+    const d = u.scheme === 'file' ? prep.ticketOf(u.fsPath) : null;
+    if (d) return (lastSeen = d);
+  }
+  // A preview opened with "Open Preview" doesn't say which file it shows;
+  // it's almost always the ticket file you were just on.
+  if (String(input?.viewType || '').includes('markdown.preview')) return lastSeen;
+  return null;
+}
+
+/** The ticket the status bar follows: the panel's, else the one in view. */
 function current() {
-  if (panel && dir) return dir;
-  const file = vscode.window.activeTextEditor?.document.uri.fsPath;
-  return file ? prep.ticketOf(file) : null;
+  return panel && dir ? dir : ticketInView();
 }
 
 async function refresh() {
@@ -71,8 +95,7 @@ async function refresh() {
 }
 
 async function review() {
-  const file = vscode.window.activeTextEditor?.document.uri.fsPath;
-  let d = file ? prep.ticketOf(file) : null;
+  let d = ticketInView();
   if (!d) d = await pick();
   if (!d) return;
   if (d !== dir) { dir = d; tab = 'facts'; at.facts = at.questions = 0; started = false; }
