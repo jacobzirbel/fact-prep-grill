@@ -18,6 +18,8 @@ let ticket;
 let tab = 'facts';            // 'facts' | 'questions'
 /** @type {{ facts: string | null, questions: string | null }} */
 const pos = { facts: null, questions: null }; // the item on screen, by id
+/** @type {{ tab: string, id: string } | null} */
+let advanceFrom = null;       // after an edit: move past this item once fresh data lands
 let busy = false;             // an edit is running; ignore clicks until it's done
 let generation = 0;           // only the newest refresh may land
 let nonce = '';               // per panel, so an unchanged page can skip re-rendering
@@ -91,7 +93,10 @@ async function refresh() {
     bar.tooltip = t.peek.error;
   }
   bar.show();
-  if (panel && d === dir) render();
+  if (panel && d === dir) {
+    if (advanceFrom) { advance(advanceFrom.tab, advanceFrom.id); advanceFrom = null; }
+    render();
+  }
 }
 
 async function review() {
@@ -104,7 +109,7 @@ async function review() {
       { enableScripts: true, retainContextWhenHidden: true });
     nonce = crypto.randomBytes(16).toString('hex');
     html = '';
-    panel.onDidDispose(() => { panel = undefined; dir = undefined; ticket = undefined; refresh(); });
+    panel.onDidDispose(() => { panel = undefined; dir = undefined; ticket = undefined; advanceFrom = null; refresh(); });
     panel.webview.onDidReceiveMessage(onMessage);
   }
   panel.title = `Prep: ${path.basename(d)}`;
@@ -129,14 +134,11 @@ async function pick() {
 /** @returns {import('./prep').PeekOk | null} */
 const peekOk = () => (ticket && ticket.peek.ok ? ticket.peek : null);
 
-/** The newest batch number in the ticket's files. */
-function latestBatch() {
-  if (!ticket) return 0;
-  let n = 0;
-  for (const f of ticket.facts.values()) n = Math.max(n, f.batch);
-  for (const q of ticket.questions.values()) n = Math.max(n, q.batch);
-  return n;
-}
+/**
+ * The newest batch that holds any of these items. Counted per kind: a batch
+ * that only added questions must not empty the Facts tab, and the reverse.
+ */
+const latestBatch = (items) => items.reduce((n, x) => Math.max(n, x.batch), 0);
 
 /** A fact still waiting on the user: unticked and uncorrected. */
 const factPending = (f) => !!peekOk()?.unconfirmed.includes(f.id);
@@ -147,15 +149,16 @@ const pending = (t, item) => (t === 'facts' ? factPending(item) : questionPendin
 /** Live facts: the latest batch, and pending ones from earlier batches. */
 function factList() {
   if (!ticket) return [];
-  const latest = latestBatch();
-  return [...ticket.facts.values()].filter((f) => !f.dead && (f.batch === latest || factPending(f)));
+  const facts = [...ticket.facts.values()].filter((f) => !f.dead);
+  const latest = latestBatch(facts);
+  return facts.filter((f) => f.batch === latest || factPending(f));
 }
 
 /** Questions (questions.md, then grilling.md): the latest batch, and any still open or with PM. */
 function questionList() {
   if (!ticket) return [];
   const p = peekOk();
-  const latest = latestBatch();
+  const latest = latestBatch([...ticket.questions.values()]);
   return [...ticket.questions.values()].filter((q) =>
     q.batch === latest || !!p?.open.includes(q.id) || !!p?.pm.includes(q.id));
 }
@@ -232,8 +235,10 @@ async function onMessage(msg) {
     busy = false;
   }
   html = ''; // re-enable the buttons the click disabled, even if nothing changed
+  // Move on once fresh data lands: this refresh may be overtaken by the file
+  // watcher's, and only the refresh that lands has the edit in it.
+  if (next) advanceFrom = { tab, id: msg.id };
   await refresh();
-  if (next) { advance(tab, msg.id); render(); }
 }
 
 // ── Rendering ────────────────────────────────────────────────────────────────
