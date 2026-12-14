@@ -12,8 +12,10 @@ const os = require('os');
 const path = require('path');
 
 /**
- * @typedef {{ id: string, text: string, line: number, ticked: boolean }} Fact
- * @typedef {{ id: string, title: string, body: string[], rec: string[],
+ * @typedef {{ kind: string, text: string, seen: boolean }} Note
+ * @typedef {{ id: string, text: string, line: number, batch: number, ticked: boolean,
+ *             dead: boolean, notes: Note[] }} Fact
+ * @typedef {{ id: string, title: string, body: string[], rec: string[], batch: number,
  *             answer: string[], answerLine: number, answerEnd: number, file: string }} Question
  * @typedef {{ ok: true, status: string, open: string[], pm: string[],
  *             unconfirmed: string[], toRecord: string[] }} PeekOk
@@ -34,14 +36,32 @@ function readLines(file) {
 }
 
 const FACT_RE = /^- \[([ xX])\] (~~)?\*\*(F\d+)\*\* (.*)$/;
+const NOTE_RE = /^(CORRECTION|COMMENT) (F\d+)( \(seen\))?:\s?(.*)$/;
+const BATCH_RE = /^### Batch (\d+)\s*$/;
 
-/** @returns {Map<string, Fact>} */
+/**
+ * Every fact, struck and out-of-scope ones marked dead, each with the
+ * CORRECTION and COMMENT lines that name it.
+ * @returns {Map<string, Fact>}
+ */
 function parseFacts(lines) {
+  /** @type {Map<string, Fact>} */
   const facts = new Map();
+  const notes = [];
+  let batch = 0;
   lines.forEach((l, i) => {
+    const b = BATCH_RE.exec(l);
+    if (b) { batch = Number(b[1]); return; }
     const m = FACT_RE.exec(l);
-    if (m) facts.set(m[3], { id: m[3], text: m[4], line: i, ticked: m[1] !== ' ' });
+    if (m) {
+      facts.set(m[3], { id: m[3], text: m[4], line: i, batch, ticked: m[1] !== ' ',
+                        dead: !!m[2] || /\(out of scope\)$/.test(m[4]), notes: [] });
+      return;
+    }
+    const n = NOTE_RE.exec(l);
+    if (n) notes.push(n);
   });
+  for (const n of notes) facts.get(n[2])?.notes.push({ kind: n[1], text: n[4], seen: !!n[3] });
   return facts;
 }
 
@@ -53,10 +73,13 @@ function parseQuestions(lines, file) {
   /** @type {Question | null} */
   let q = null;
   let part = 'body';
+  let batch = 0;
   lines.forEach((l, i) => {
+    const b = BATCH_RE.exec(l);
+    if (b) { batch = Number(b[1]); q = null; return; }
     const head = QUESTION_RE.exec(l);
     if (head) {
-      q = { id: head[1], title: head[2], body: head[3] ? [head[3]] : [], rec: [],
+      q = { id: head[1], title: head[2], body: head[3] ? [head[3]] : [], rec: [], batch,
             answer: [], answerLine: -1, answerEnd: -1, file };
       qs.set(q.id, q);
       part = 'body';
@@ -183,10 +206,11 @@ function factLine(lines, id) {
 /** Collapses a text box's value to one line: prep.sh reads these one line each. */
 const oneLine = (s) => s.replace(/\s+/g, ' ').trim();
 
-function tick(dir, id) {
+/** Sets the fact's box: ticked or not. */
+function tick(dir, id, on = true) {
   edit(path.join(dir, 'facts.md'), (lines) => {
     const i = factLine(lines, id);
-    lines[i] = '- [x]' + lines[i].slice(5);
+    lines[i] = (on ? '- [x]' : '- [ ]') + lines[i].slice(5);
   });
 }
 

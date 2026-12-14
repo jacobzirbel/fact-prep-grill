@@ -1,7 +1,7 @@
 // @ts-check
-// Prep: Review ticket. One panel, one item on screen at a time: unconfirmed
-// facts first, then open questions. The status bar shows the ticket's status
-// line from `prep.sh --peek`.
+// Prep: Review ticket. One panel, one item on screen at a time: a Facts tab
+// and a Questions tab, each walking the latest batch plus anything still
+// pending. The status bar shows the ticket's status line from `prep.sh --peek`.
 const vscode = require('vscode');
 const path = require('path');
 const crypto = require('crypto');
@@ -16,8 +16,8 @@ let dir;                      // the ticket folder the panel shows
 /** @type {Ticket | undefined} */
 let ticket;
 let tab = 'facts';            // 'facts' | 'questions'
-const at = { facts: 0, questions: 0 };
-let started = false;          // the questions tab opens on its first unanswered item
+/** @type {{ facts: string | null, questions: string | null }} */
+const pos = { facts: null, questions: null }; // the item on screen, by id
 let busy = false;             // an edit is running; ignore clicks until it's done
 let generation = 0;           // only the newest refresh may land
 let nonce = '';               // per panel, so an unchanged page can skip re-rendering
@@ -98,7 +98,7 @@ async function review() {
   let d = ticketInView();
   if (!d) d = await pick();
   if (!d) return;
-  if (d !== dir) { dir = d; tab = 'facts'; at.facts = at.questions = 0; started = false; }
+  if (d !== dir) { dir = d; tab = 'facts'; pos.facts = pos.questions = null; }
   if (!panel) {
     panel = vscode.window.createWebviewPanel('factPrep', 'Prep', vscode.ViewColumn.Beside,
       { enableScripts: true, retainContextWhenHidden: true });
@@ -122,20 +122,64 @@ async function pick() {
   return choice ? choice.d : null;
 }
 
-// ── Queues ───────────────────────────────────────────────────────────────────
+// ── Lists ────────────────────────────────────────────────────────────────────
+// Prev/Next walk the latest batch, plus anything still pending from earlier
+// batches, so finished items stay reachable without the whole history.
 
-/** Unconfirmed facts, in order. */
-function factQueue() {
-  if (!ticket || !ticket.peek.ok) return [];
-  const t = ticket;
-  return /** @type {import('./prep').PeekOk} */ (t.peek).unconfirmed.map((id) => t.facts.get(id)).filter(Boolean);
+/** @returns {import('./prep').PeekOk | null} */
+const peekOk = () => (ticket && ticket.peek.ok ? ticket.peek : null);
+
+/** The newest batch number in the ticket's files. */
+function latestBatch() {
+  if (!ticket) return 0;
+  let n = 0;
+  for (const f of ticket.facts.values()) n = Math.max(n, f.batch);
+  for (const q of ticket.questions.values()) n = Math.max(n, q.batch);
+  return n;
 }
 
-/** Open questions: questions.md first, then grilling.md, each in number order. */
-function questionQueue() {
-  if (!ticket || !ticket.peek.ok) return [];
-  const t = ticket;
-  return /** @type {import('./prep').PeekOk} */ (t.peek).open.map((id) => t.questions.get(id)).filter(Boolean);
+/** A fact still waiting on the user: unticked and uncorrected. */
+const factPending = (f) => !!peekOk()?.unconfirmed.includes(f.id);
+/** A question still waiting on the user: open, with no answer typed. */
+const questionPending = (q) => !!peekOk()?.open.includes(q.id) && !q.answer.length;
+const pending = (t, item) => (t === 'facts' ? factPending(item) : questionPending(item));
+
+/** Live facts: the latest batch, and pending ones from earlier batches. */
+function factList() {
+  if (!ticket) return [];
+  const latest = latestBatch();
+  return [...ticket.facts.values()].filter((f) => !f.dead && (f.batch === latest || factPending(f)));
+}
+
+/** Questions (questions.md, then grilling.md): the latest batch, and any still open or with PM. */
+function questionList() {
+  if (!ticket) return [];
+  const p = peekOk();
+  const latest = latestBatch();
+  return [...ticket.questions.values()].filter((q) =>
+    q.batch === latest || !!p?.open.includes(q.id) || !!p?.pm.includes(q.id));
+}
+
+const list = (t) => (t === 'facts' ? factList() : questionList());
+
+/** Index of the item on screen; lands on the first pending item if it's gone. */
+function place(t) {
+  const l = list(t);
+  let i = l.findIndex((x) => x.id === pos[t]);
+  if (i < 0) {
+    i = Math.max(0, l.findIndex((x) => pending(t, x)));
+    pos[t] = l[i] ? l[i].id : null;
+  }
+  return i;
+}
+
+/** Moves to the next pending item after `from`, else the first pending one. */
+function advance(t, from) {
+  const l = list(t);
+  const start = l.findIndex((x) => x.id === from);
+  let i = l.findIndex((x, k) => k > start && pending(t, x));
+  if (i < 0) i = l.findIndex((x) => pending(t, x));
+  if (i >= 0) pos[t] = l[i].id;
 }
 
 // ── Actions ──────────────────────────────────────────────────────────────────
@@ -145,39 +189,51 @@ async function onMessage(msg) {
   if (msg.type === 'tab' || msg.type === 'nav') {
     if (msg.type === 'tab') tab = msg.tab;
     else {
-      const n = (tab === 'facts' ? factQueue() : questionQueue()).length;
-      at[tab] = Math.max(0, Math.min(n - 1, at[tab] + msg.delta));
+      const l = list(tab);
+      const i = Math.max(0, Math.min(l.length - 1, place(tab) + msg.delta));
+      pos[tab] = l[i] ? l[i].id : null;
     }
     render();
     return;
   }
   if (busy) return;
   busy = true;
+  let next = false; // move on to the next pending item afterwards
   try {
     switch (msg.type) {
       case 'confirm':
-        await prep.tick(dir, msg.id);
-        if (msg.comment.trim()) await prep.addNote(dir, 'COMMENT', msg.id, msg.comment);
-        break; // the fact leaves the queue, so the same index shows the next one
+        prep.tick(dir, msg.id);
+        if (msg.comment.trim()) prep.addNote(dir, 'COMMENT', msg.id, msg.comment);
+        next = true;
+        break;
+      case 'untick':
+        prep.tick(dir, msg.id, false);
+        break;
+      case 'comment':
+        if (msg.text.trim()) prep.addNote(dir, 'COMMENT', msg.id, msg.text);
+        break;
       case 'correct':
         if (!msg.text.trim()) break;
-        await prep.addNote(dir, 'CORRECTION', msg.id, msg.text);
+        prep.addNote(dir, 'CORRECTION', msg.id, msg.text);
+        next = true;
         break;
       case 'answer': {
         const q = ticket.questions.get(msg.id);
         if (!q || !msg.text.trim()) break;
-        await prep.answer(q, msg.text);
-        at.questions++; // an answered question stays open until it is recorded
+        prep.answer(q, msg.text);
+        next = true;
         break;
       }
     }
   } catch (e) {
     vscode.window.showErrorMessage(`Prep: ${e instanceof Error ? e.message : e}`);
+    next = false;
   } finally {
     busy = false;
   }
   html = ''; // re-enable the buttons the click disabled, even if nothing changed
   await refresh();
+  if (next) { advance(tab, msg.id); render(); }
 }
 
 // ── Rendering ────────────────────────────────────────────────────────────────
@@ -201,49 +257,86 @@ function md(lines) {
   return list ? html + '</ul>' : html;
 }
 
-function factCard(f, i, n) {
-  return `
-    ${nav(i, n)}
-    <div class="card">
-      <div class="id">${esc(f.id)}</div>
-      <div class="text">${inline(f.text)}</div>
+function notes(f) {
+  if (!f.notes.length) return '';
+  const li = f.notes.map((x) => `<li>${x.kind === 'CORRECTION' ? 'Correction' : 'Comment'}: ${inline(x.text)}`
+    + `${x.seen ? ' <span class="badge">seen</span>' : ''}</li>`);
+  return `<ul class="notes">${li.join('')}</ul>`;
+}
+
+function factCard(f, i, n, left) {
+  const id = esc(f.id);
+  const open = factPending(f);
+  let state = '';
+  let actions;
+  if (open) {
+    actions = `
       <label for="comment">Comment (optional, saved with the tick)</label>
-      <textarea id="comment" rows="2" data-draft="${esc(f.id)}:comment"></textarea>
-      <div class="row"><button data-act="confirm" data-id="${esc(f.id)}">✓ Confirm</button></div>
+      <textarea id="comment" rows="2" data-draft="${id}:comment"></textarea>
+      <div class="row"><button data-act="confirm" data-id="${id}">✓ Confirm</button></div>
       <label for="correction">Correction</label>
-      <textarea id="correction" rows="2" data-draft="${esc(f.id)}:correction"></textarea>
+      <textarea id="correction" rows="2" data-draft="${id}:correction"></textarea>
+      <div class="row"><button data-act="correct" data-id="${id}">Send correction</button></div>`;
+  } else if (f.ticked) {
+    state = ' <span class="done">✓ Confirmed</span>';
+    actions = `
+      <label for="comment">Add a comment</label>
+      <textarea id="comment" rows="2" data-draft="${id}:comment"></textarea>
       <div class="row">
-        <button data-act="correct" data-id="${esc(f.id)}">Send correction</button>
-        <button class="secondary" data-act="factOos" data-id="${esc(f.id)}">Out of scope</button>
-      </div>
+        <button data-act="comment" data-id="${id}">Add comment</button>
+        <button class="secondary" data-act="untick" data-id="${id}">Untick</button>
+      </div>`;
+  } else {
+    state = ' <span class="done">Correction sent</span>';
+    actions = '';
+  }
+  return `
+    ${nav(i, n, `${left} left`)}
+    <div class="card">
+      <div class="id">${id}${state}</div>
+      <div class="text">${inline(f.text)}</div>
+      ${notes(f)}
+      ${actions}
     </div>`;
 }
 
-function questionCard(q, i, n) {
-  const answered = q.answer.length > 0;
+function questionCard(q, i, n, left) {
+  const p = peekOk();
+  const id = esc(q.id);
+  const isOpen = !!p?.open.includes(q.id);
+  const isPm = !!p?.pm.includes(q.id);
+  let state = '';
+  if (isPm) state = ' <span class="badge">waiting on PM</span>';
+  else if (isOpen && q.answer.length) state = ' <span class="badge">answered, not yet recorded</span>';
+  else if (!isOpen) state = ' <span class="done">✓ Closed</span>';
+  // A PM's answer arrives later as an ordinary answer, so a PM question stays editable.
+  const editable = isOpen || isPm;
+  const answer = editable ? `
+      <label for="answer">Answer</label>
+      <textarea id="answer" rows="4" data-draft="${id}:answer">${esc(q.answer.join('\n'))}</textarea>
+      <div class="row">
+        <button data-act="answer" data-id="${id}">Save answer</button>
+        <button class="secondary" data-act="acceptRec">Use recommendation</button>
+        <button class="secondary" data-act="quick" data-text="pm question" data-id="${id}">PM question</button>
+        <button class="secondary" data-act="quick" data-text="out of scope" data-id="${id}">Out of scope</button>
+      </div>
+      <textarea id="rec" hidden>${esc(q.rec.filter((l) => l.trim()).join('\n'))}</textarea>`
+    : (q.answer.length ? `<div class="answer"><strong>Answer:</strong> ${md(q.answer)}</div>` : '');
   return `
-    ${nav(i, n)}
+    ${nav(i, n, `${left} unanswered`)}
     <div class="card">
-      <div class="id">${esc(q.id)}${answered ? ' <span class="badge">answered, not yet recorded</span>' : ''}</div>
+      <div class="id">${id}${state}</div>
       <div class="title">${inline(q.title)}</div>
       <div class="body">${md(q.body)}</div>
       ${q.rec.length ? `<div class="rec">➡️ ${md(q.rec)}</div>` : ''}
-      <label for="answer">Answer</label>
-      <textarea id="answer" rows="4" data-draft="${esc(q.id)}:answer">${esc(q.answer.join('\n'))}</textarea>
-      <div class="row">
-        <button data-act="answer" data-id="${esc(q.id)}">Save answer</button>
-        <button class="secondary" data-act="acceptRec">Use recommendation</button>
-        <button class="secondary" data-act="quick" data-text="pm question" data-id="${esc(q.id)}">PM question</button>
-        <button class="secondary" data-act="quick" data-text="out of scope" data-id="${esc(q.id)}">Out of scope</button>
-      </div>
-      <textarea id="rec" hidden>${esc(q.rec.filter((l) => l.trim()).join('\n'))}</textarea>
+      ${answer}
     </div>`;
 }
 
-function nav(i, n) {
+function nav(i, n, left) {
   return `<div class="nav">
       <button class="secondary" data-act="nav" data-delta="-1" ${i <= 0 ? 'disabled' : ''}>‹ Prev</button>
-      <span>${i + 1} / ${n}</span>
+      <span>${i + 1} / ${n} · ${esc(left)}</span>
       <button class="secondary" data-act="nav" data-delta="1" ${i >= n - 1 ? 'disabled' : ''}>Next ›</button>
     </div>`;
 }
@@ -252,24 +345,20 @@ function render() {
   if (!panel || !ticket) return;
   const p = ticket.peek;
   let main;
-  const facts = factQueue();
-  const questions = questionQueue();
+  const facts = factList();
+  const questions = questionList();
+  const factsLeft = p.ok ? p.unconfirmed.length : 0;
+  const questionsLeft = [...ticket.questions.values()].filter(questionPending).length;
   if (!p.ok) {
     main = `<div class="error"><strong>prep.sh --peek failed.</strong><pre>${esc(p.error)}</pre>
       Check the <code>factPrep.bashPath</code> and <code>factPrep.scriptPath</code> settings.</div>`;
   } else if (tab === 'facts') {
-    at.facts = Math.max(0, Math.min(at.facts, facts.length - 1));
-    main = facts.length ? factCard(facts[at.facts], at.facts, facts.length) : '<p class="empty">No unconfirmed facts.</p>';
+    const i = place('facts');
+    main = facts.length ? factCard(facts[i], i, facts.length, factsLeft) : '<p class="empty">No facts in the latest batch.</p>';
   } else {
-    if (!started) {
-      started = true;
-      const first = questions.findIndex((q) => !q.answer.length);
-      at.questions = first < 0 ? 0 : first;
-    }
-    at.questions = Math.max(0, Math.min(at.questions, questions.length - 1));
-    const unconfirmed = p.unconfirmed.length;
-    const warn = unconfirmed ? `<p class="warn">${unconfirmed} fact${unconfirmed === 1 ? '' : 's'} unconfirmed</p>` : '';
-    main = warn + (questions.length ? questionCard(questions[at.questions], at.questions, questions.length) : '<p class="empty">No open questions.</p>');
+    const i = place('questions');
+    const warn = factsLeft ? `<p class="warn">${factsLeft} fact${factsLeft === 1 ? '' : 's'} unconfirmed</p>` : '';
+    main = warn + (questions.length ? questionCard(questions[i], i, questions.length, questionsLeft) : '<p class="empty">No open questions.</p>');
   }
   const record = p.ok && p.toRecord.length
     ? `<h3>To record</h3><pre class="record">${esc(p.toRecord.join('\n'))}</pre>` : '';
@@ -288,6 +377,9 @@ function render() {
   .title { font-weight: bold; }
   .rec { border-left: 3px solid var(--vscode-textLink-foreground); padding-left: 8px; margin: 8px 0; }
   .rec p:first-child { display: inline; }
+  .done { font-weight: normal; color: var(--vscode-testing-iconPassed, var(--vscode-descriptionForeground)); }
+  .notes { margin: 0 0 8px; padding-left: 18px; color: var(--vscode-descriptionForeground); }
+  .answer { margin-top: 8px; }
   .badge { font-weight: normal; font-size: 0.85em; color: var(--vscode-descriptionForeground); }
   label { display: block; margin-top: 10px; color: var(--vscode-descriptionForeground); }
   textarea { width: 100%; box-sizing: border-box; font-family: inherit; font-size: inherit;
@@ -303,8 +395,8 @@ function render() {
 </style></head>
 <body>
   <div class="tabs">
-    <button class="${tab === 'facts' ? 'on' : 'secondary'}" data-act="tab" data-tab="facts">Facts (${facts.length})</button>
-    <button class="${tab === 'questions' ? 'on' : 'secondary'}" data-act="tab" data-tab="questions">Questions (${questions.length})</button>
+    <button class="${tab === 'facts' ? 'on' : 'secondary'}" data-act="tab" data-tab="facts">Facts (${factsLeft})</button>
+    <button class="${tab === 'questions' ? 'on' : 'secondary'}" data-act="tab" data-tab="questions">Questions (${questionsLeft})</button>
   </div>
   <div class="status">${p.ok ? esc(p.status || 'Nothing written for this ticket yet.') : ''}</div>
   ${main}
@@ -340,7 +432,8 @@ function render() {
       case 'nav': return vscode.postMessage({ type: 'nav', delta: Number(b.dataset.delta) });
       case 'confirm': return vscode.postMessage({ type: 'confirm', id, comment: val('comment') });
       case 'correct': return vscode.postMessage({ type: 'correct', id, text: val('correction') });
-      case 'factOos': return vscode.postMessage({ type: 'correct', id, text: 'out of scope' });
+      case 'comment': return vscode.postMessage({ type: 'comment', id, text: val('comment') });
+      case 'untick': return vscode.postMessage({ type: 'untick', id });
       case 'answer': return vscode.postMessage({ type: 'answer', id, text: val('answer') });
       case 'quick': return vscode.postMessage({ type: 'answer', id, text: b.dataset.text });
       case 'acceptRec': {
