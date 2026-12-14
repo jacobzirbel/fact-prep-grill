@@ -1,0 +1,45 @@
+{
+  "name": "fact-prep",
+  "displayName": "Fact Prep",
+  "description": "Review fact-prep and grilling files one item at a time.",
+  "version": "0.1.0",
+  "publisher": "local",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "main": "./extension.js",
+  "files": [
+    "extension.js",
+    "prep.js",
+    "README.md"
+  ],
+  "activationEvents": [
+    "workspaceContains:**/.prep/*/facts.md",
+    "workspaceContains:**/.prep/*/grilling.md"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "factPrep.review",
+        "title": "Prep: Review ticket"
+      }
+    ],
+    "configuration": {
+      "title": "Fact Prep",
+      "properties": {
+        "factPrep.bashPath": {
+          "type": "string",
+          "default": "",
+          "description": "bash 4.3+ used to run prep.sh. Empty: Git Bash (C:\\Program Files\\Git\\bin\\bash.exe) on Windows, bash elsewhere."
+        },
+        "factPrep.scriptPath": {
+          "type": "string",
+          "default": "~/.claude/skills/fact-prep/prep.sh",
+          "description": "Path to prep.sh. A leading ~ is your home folder."
+        }
+      }
+    }
+  }
+}

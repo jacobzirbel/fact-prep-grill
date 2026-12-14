@@ -11,20 +11,22 @@ Lay out the facts and open questions for a ticket, so a wrong premise is caught 
 
 In the task folder:
 
-- `.prep/<ticket>/facts.md`: numbered facts
+- `.prep/<ticket>/facts.md`: numbered facts, each with a box the user ticks once they have read it and agree: `- [ ] **F5** ...`
 - `.prep/<ticket>/questions.md`: numbered questions
 - `.prep/pm-questions.md`: questions the user is taking to the product manager, from every ticket. A question logged there is waiting on PM, not open.
 - `.prep/out-of-scope.md`: what the user ruled out of a ticket, from every ticket. A question logged there is closed; a fact is marked `(out of scope)`.
 
+For a wayfinder ticket at `issues/NN-<slug>.md`, `<ticket>` is `NN-<slug>`.
+
 Use `@pm` and `@oos` only when the user answers "pm question" or "out of scope", or rules a fact out.
 
-If facts.md or questions.md exist, read them first. Their content is settled.
+If facts.md or questions.md exist, read them first. Never rewrite what's in them; facts change only through the user's corrections.
 
 ## Writing
 
 Write only with `prep.sh`, one call per message. Never change these files any other way.
 
-Write new facts and questions without numbers. The script numbers them. Write a number only to point at a fact or question that already exists: `(Q4)`, `(replaces F12)`, `@pm Q3`, `@oos F15`.
+Write new facts and questions without numbers or boxes. The script numbers them and boxes the facts. Never tick a box. Write a number only to point at a fact or question that already exists: `(Q4)`, `(replaces F12)`, `@pm Q3`, `@oos F15`.
 
 Say the user's last reply was:
 
@@ -65,11 +67,11 @@ Bulk retry UI
 EOF
 ```
 
-Include only the sections you need. Keep `'EOF'` quoted. If the script refuses, fix what it names and run it again. With `< /dev/null` it prints the open questions and anything the user wrote in the files that isn't recorded yet.
+Include only the sections you need. Keep `'EOF'` quoted. If the script refuses, fix what it names and run it again. With `< /dev/null` it adds nothing: it prints the status line (open questions, questions waiting on PM, unconfirmed facts) and anything the user wrote in the files that isn't recorded yet.
 
 ### Facts
 
-One fact per line, starting with `- `. The user reviews every fact you write. If their next reply doesn't dispute it, it is settled.
+One fact per line, starting with `- `. The user reviews every fact you write, and either ticks it or corrects it. Until then the status line lists it as `Unconfirmed:`.
 
 - A finding from a lookup cites its lines: `(src: file:lines)`.
 - An answer ends in its question: `(Q6)`.
@@ -86,16 +88,27 @@ Write each question plain, as in the example: a `Q <title>` line, then body line
 
 ## Chat
 
-Your message is the line the script printed, such as `Batch 3: F20–F22, Q6–Q8 appended. Open: Q6–Q8.`, plus at most one sentence, and only if that sentence changes the user's next decision.
+Your message is the line the script printed, such as `Batch 3: F20–F22, Q6–Q8 appended. Open: Q6–Q8. Unconfirmed: F20–F22.`, plus at most one sentence, and only if that sentence changes the user's next decision.
 
-The user answers in the files, in chat, or both. In the files, an answer follows `ANSWER Q6:` in questions.md, and a correction is a `CORRECTION: ` on or under a fact in facts.md. When the user says they answered in the files, run the script with `< /dev/null` and record everything under `To record:`.
+The user answers in the files, in chat, or both. When they say they answered in the files, run the script with `< /dev/null`. Its `To record:` lists what they wrote that isn't recorded yet, with the number and title or text it points at:
 
-In chat, the user replies like the reply under Writing. Record each line:
+```
+To record:
+Q6 "Where should retry state live?" ANSWER: B, server table
+F12 "Retries are global." CORRECTION: per-user, not global
+F14 "Tokens expire after 1h." COMMENT: same for refresh tokens
+```
+
+Record everything under `To record:` in your next call, whether it came from `< /dev/null` or followed a write. A comment is printed only once. A line marked `(not in facts.md)` or `? unparsed:` is the user's, in a shape the script can't place: record it if its meaning is plain, otherwise ask. It keeps printing until the user fixes it in the file.
+
+In chat, the user replies like the reply under Writing. Record each line, from chat or from `To record:`:
 
 - Answer: a fact ending in `(Q4)`.
-- Correction:
-  - If the user says the fact is wrong: a new fact with the right content, ending in `(replaces F12)`.
-  - If the user rules the fact out: `F12` under `@oos`.
+- Correction: act on it as written. Don't look up a correction that already gives the content.
+  - If it gives the right content: a new fact with that content, ending in `(replaces F12)`.
+  - If it asks you to look again: look, then write what you found as a new fact with its `(src: ...)`, ending in `(replaces F12)`.
+  - If it rules the fact out: `F12` under `@oos`.
+- Comment: a note on a fact the user confirmed. If it adds something, write that as a new fact. Otherwise there is nothing to record.
 - pm question: an `@pm` line `Q3 <title> [<recommendation>]`. Copy the title and the `➡️` recommendation from questions.md; don't reword them.
 - out of scope: an `@oos` line. For a fact or question, its number alone (`F15`, `Q5`). For anything else, the item in a few words.
 - A PM answer that arrives later is an ordinary answer.
@@ -103,8 +116,8 @@ In chat, the user replies like the reply under Writing. Record each line:
 
 ## Pacing
 
-If you added facts, or questions are still open, end your turn. Otherwise keep reading and looking up.
+If you added facts, or questions are still open, or facts are unconfirmed, end your turn. Otherwise keep reading and looking up.
 
 ## Finish
 
-When the script prints `Open: none` (questions waiting on PM may remain), ask whether the facts are complete. On yes, say "Start a new Opus session on <ticket> for grilling." and stop.
+When the script prints `Open: none` with no `Unconfirmed:` (questions waiting on PM may remain), ask whether the facts are complete. On yes, say "Start a new Opus session on <ticket> for grilling." and stop.

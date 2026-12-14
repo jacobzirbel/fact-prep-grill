@@ -1,15 +1,17 @@
 ---
 name: grilling
-description: Grill the user relentlessly about a plan, decision, or idea until shared understanding. Starts from facts.md built by fact-prep.
+description: Grill the user relentlessly about a plan, decision, or idea until shared understanding. Use when the user wants to stress-test their thinking, or uses any 'grill' trigger phrases. Starts from facts.md if fact-prep built one.
 ---
 
 Interview the user relentlessly until you reach a shared understanding. Map this as a **design tree**: every decision branches into the decisions that hang off it.
 
 ## Opening
 
-Grilling starts from `.prep/<ticket>/facts.md` in the task folder, built by fact-prep. If it doesn't exist, tell the user to run fact-prep first, and stop.
+Grilling works in `.prep/<ticket>/` in the task folder. For a wayfinder ticket at `issues/NN-<slug>.md`, `<ticket>` is `NN-<slug>`. Otherwise use the ticket the user names; if they named none, pick a short slug for the task and give it in your first message.
 
-First run the script with `< /dev/null`. Its status line shows the questions waiting on PM, and `To record:` shows what the user wrote in the files after the last write. Record that in your first call. Read facts.md, grilling.md if an earlier session left one, and this ticket's lines in `.prep/out-of-scope.md` (those starting `#<ticket> `), so you don't grill what the user already ruled out. Don't read questions.md whole: when a fact that cites `(Qn)` is unclear, read just that question. Skip any preamble and open the first round on the gaps.
+If `.prep/<ticket>/facts.md` doesn't exist, start from the conversation and the files the user gave you; the answers you record start facts.md. Skip the rest of this section.
+
+First run the script with `< /dev/null`. Its status line shows the questions waiting on PM, and `To record:` shows what the user wrote in the files that isn't recorded yet. Record that in your first call. Read facts.md, grilling.md if an earlier session left one, and this ticket's lines in `.prep/out-of-scope.md` (those starting `#<ticket> `), so you don't grill what the user already ruled out. Don't read questions.md whole: when a fact that cites `(Qn)` is unclear, read just that question. Skip any preamble and open the first round on the gaps.
 
 A weaker model prepared facts.md, and the user reviewed it. Treat it as a draft with gaps: branches it never opened, assumptions it made without listing them, findings that rest on a shallow read. Finding those gaps is your first job.
 
@@ -25,7 +27,7 @@ When a question needs a fact, ask the user. Don't look it up yourself, however q
 
 ## Writing
 
-Rounds live in `.prep/<ticket>/grilling.md`, not in chat. Write only with fact-prep's script, one call per message: record the last round's answers and append the next round together.
+Rounds live in `.prep/<ticket>/grilling.md`, not in chat. Write `.prep/` files only with fact-prep's script, one call per message: record the last round's answers and append the next round together. Docs other skills keep, like domain-modeling's `CONTEXT.md` and ADRs, are written as those skills say.
 
 Say the user's reply to the last round was:
 
@@ -63,7 +65,7 @@ EOF
 
 Write each question plain, as above: a `G <title>` line, body lines (options start `A)`, `B)`), then one `-> <recommendation>` line. The script adds all the formatting.
 
-Don't number new facts or questions; the script numbers them and prints the numbers. Write a number only to point at something that already exists, as `(G2)`, `(replaces F23)`, `G1` and `F15` do above.
+Don't number new facts or questions, and don't box facts; the script numbers them, prints the numbers, and gives each fact a `[ ]` box. Only the user ticks a box. Write a number only to point at something that already exists, as `(G2)`, `(replaces F23)`, `G1` and `F15` do above.
 
 - An answer is a fact ending in its question: `(G2)`.
 - An override ends in `(replaces Fn)`, last on the line. The script strikes the old fact.
@@ -77,6 +79,22 @@ The script writes the batch header and commits. If it refuses, fix what it names
 
 ## Answers
 
-The user answers in chat, or in the files: after `ANSWER Gn:` in grilling.md, or `CORRECTION: ` on or under a fact in facts.md. When they say they answered in the files, run the script with `< /dev/null` and record everything under `To record:`. A correction becomes a `(replaces Fn)` fact or an `@oos` line.
+The user answers in chat, or in the files: after `ANSWER Gn:` in grilling.md, or as `CORRECTION Fn: ` and `COMMENT Fn: ` lines in facts.md. When they say they answered in the files, run the script with `< /dev/null`. Its `To record:` lists what isn't recorded yet, with the title or text each line points at:
 
-The session is done when the frontier is empty: every branch visited, nothing silently assumed, and the script prints `Open: none` (questions waiting on PM may remain). Act on the results only after the user confirms you have reached a shared understanding.
+```
+To record:
+G6 "Who can change the cap?" ANSWER: product, through the admin page
+F23 "Retries are capped at 3." CORRECTION: the cap is 5
+F24 "Retry state lives in a server table." COMMENT: same table as the audit log
+```
+
+Record everything under `To record:` in your next call, whether it came from `< /dev/null` or followed a write. A comment is printed only once. A line marked `(not in facts.md)` or `? unparsed:` is the user's, in a shape the script can't place: record it if its meaning is plain, otherwise ask. It keeps printing until the user fixes it in the file.
+
+- A correction is acted on as written: the content it gives becomes a `(replaces Fn)` fact, a "look again" goes to a sub-agent as above, and a ruling-out becomes an `@oos` line.
+- A comment is a note on a fact the user confirmed. If it adds something, write that as a new fact; otherwise there is nothing to record.
+
+The status line lists `Unconfirmed:` facts, the ones the user hasn't ticked or corrected yet, including the ones you record.
+
+The session is done when the frontier is empty: every branch visited, nothing silently assumed, and the script prints `Open: none` with no `Unconfirmed:` (questions waiting on PM may remain). Act on the results only after the user confirms you have reached a shared understanding.
+
+When wayfinder resolves a ticket, its `## Answer` is the decision in a line or two plus a link to `.prep/NN-<slug>/facts.md`. facts.md stays the detailed record; don't copy it into the ticket.

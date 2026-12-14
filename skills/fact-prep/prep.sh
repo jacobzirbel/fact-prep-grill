@@ -24,10 +24,18 @@
 # New facts and questions are written without numbers; prep.sh numbers them
 # on from the highest. Numbers are written only to point at what exists:
 # (Q4), (replaces F12), @pm Q3, @oos F15.
+# Each new fact gets an unticked box: "- [ ] **F5** ...". Only the user ticks
+# it, once they have read the fact and agree.
 # Questions are written plain: a "Q <title>" line, then body lines ("A) ..."
 # for options), then one "-> <recommendation>" line. prep.sh adds the emoji,
 # bold, blank lines, "ANSWER Qn:" line and "---" separators.
 # @grill takes the same shape as @questions, numbered G, for grilling.
+#
+# The user writes in the files:
+#   ANSWER Qn: <text>      after the question, in questions.md (Gn: grilling.md)
+#   CORRECTION Fn: <text>  in facts.md, on a fact that is wrong
+#   COMMENT Fn: <text>     in facts.md, on a ticked fact
+#
 # One call per message. Every section is optional; with no input it only
 # prints status. It checks everything first and writes nothing if any check
 # fails. Then it:
@@ -37,19 +45,39 @@
 #   - appends each @pm line to pm-questions.md as "#<ticket> <line>"
 #   - for an @oos fact number, marks the fact "(out of scope)" and logs its
 #     text; a question number logs its title; any other line is logged as is
+#   - prints what it wrote, the status line, and under "To record:" what the
+#     user wrote in the files that is not recorded yet: answers on open
+#     questions, corrections on live facts, and comments not printed before.
+#     A printed comment is marked "COMMENT Fn (seen):", so it prints once.
+#     Two kinds print on every call until the user fixes them: a correction
+#     or comment naming a fact that isn't in facts.md ("F99 (not in
+#     facts.md) ..."), and one in the wrong shape ("? unparsed: <line>").
+#     A tick may be [x] or [X].
 #   - commits the touched files if the task folder is in a git repo
-#   - prints what it wrote, the open questions, and what the user wrote in
-#     the files that is not recorded yet: filled-in "ANSWER Qn:" and
-#     "ANSWER Gn:" lines on open questions, and "CORRECTION: " on live facts
+# Status line:
+#   Open:            questions not closed and not waiting on PM
+#   Waiting on PM:   questions logged in pm-questions.md
+#   Unconfirmed:     live facts with neither a tick nor a correction
 # A question is closed once a fact ends in (Qn) or (Gn), or it is logged in
-# out-of-scope.md. One logged in pm-questions.md is waiting on PM. Both files
-# live in .prep/, shared by the tickets beside them.
+# out-of-scope.md. A fact is live until it is struck or out of scope.
+# pm-questions.md and out-of-scope.md live in .prep/, shared by the tickets
+# beside them.
+#
+#   prep.sh --peek <task folder>/.prep/<ticket>
+# prints the status line and "To record:" without reading stdin, marking
+# comments seen, or writing anything. The editor extension uses it; a model
+# never should, since a comment it peeks at would print again.
 set -euo pipefail
 export LC_ALL=C
 
 die() { echo "prep.sh: $*" >&2; exit 1; }
 
-[[ $# -eq 1 ]] || die "usage: prep.sh <task folder>/.prep/<ticket> < batch"
+(( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 3) )) \
+  || die "needs bash 4.3 or later, got $BASH_VERSION"
+
+peek=0
+if [[ ${1-} == --peek ]]; then peek=1; shift; fi
+[[ $# -eq 1 ]] || die "usage: prep.sh [--peek] <task folder>/.prep/<ticket> < batch"
 ticket_dir=${1%/}
 ticket=$(basename "$ticket_dir")
 prep_dir=$(dirname "$ticket_dir")
@@ -65,9 +93,11 @@ grill_file=$ticket_dir/grilling.md
 pm_file=$root/.prep/pm-questions.md
 oos_file=$root/.prep/out-of-scope.md
 
+touched=()
+
 # ── Read the sections ─────────────────────────────────────────────────────────
 facts="" questions="" grill="" pm="" oos="" section=""
-while IFS= read -r line || [[ -n $line ]]; do
+while [[ $peek -eq 0 ]] && { IFS= read -r line || [[ -n $line ]]; }; do
   case $line in
     @facts|@questions|@grill|@pm|@oos) section=${line#@}; continue ;;
   esac
@@ -120,6 +150,11 @@ render() { # render <Q|G> <section> <first number>: plain questions on stdin -> 
 }
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
+# Regexes used with [[ =~ ]] live in variables: bash mangles backslashes
+# inside bracket expressions written inline.
+box_re='^- \[[ xX]]'                          # a fact line that brings its own box
+new_fact_re='^- \[ ] \*\*F([0-9]+)\*\* .+'    # a fact line as prep.sh numbers it
+
 highest() { # highest <regex> <files...>: the largest number the regex matches, 0 if none
   local re=$1 n; shift
   n=$(cat -- "$@" 2>/dev/null | grep -oE "$re" | grep -oE '[0-9]+' | sort -n | tail -1) || true
@@ -132,7 +167,7 @@ qfile() { # qfile <Q|G>: the file that holds that kind of question
 
 fact_line() { # fact_line <n>: prints the fact's line from facts.md, or nothing
   [[ -f $facts_file ]] || return 0
-  grep -E "^- (~~)?\*\*F$1\*\* " "$facts_file" || true
+  grep -E "^- \[[ xX]] (~~)?\*\*F$1\*\* " "$facts_file" || true
 }
 
 question_line() { # question_line <Q|G> <n>: prints the question's line from its file, or nothing
@@ -152,8 +187,63 @@ logged() { # logged <file> <Q|G> <n>: is "#<ticket> <Q|G><n> " in the shared fil
 }
 
 closed() { # closed <Q|G> <n>: answered by a fact, or out of scope
-  if [[ -f $facts_file ]] && grep -qF "($1$2)" "$facts_file"; then return 0; fi
+  if [[ -f $facts_file ]] && grep -qE "^- \[[ xX]] .*\($1$2\)" "$facts_file"; then return 0; fi
   logged "$oos_file" "$1" "$2"
+}
+
+facts_scan() { # facts_scan <unconfirmed|record|comments>: read facts.md
+  #   unconfirmed  numbers of live facts with neither a tick nor a correction
+  #   record       the "To record:" lines for corrections and unseen comments
+  #   comments     numbers of the facts whose unseen comments "record" prints
+  [[ -f $facts_file ]] || return 0
+  awk -v mode="$1" '
+    { sub(/\r$/, "") }
+    /^- \[[ xX]] (~~)?\*\*F[0-9]+\*\* / {
+      id = $0; sub(/^- \[[ xX]] (~~)?\*\*/, "", id); sub(/\*\*.*/, "", id)
+      t = $0; sub(/^- \[[ xX]] (~~)?\*\*F[0-9]+\*\* /, "", t)
+      if (sub(/~~ replaced by /, " (struck, replaced by ", t)) t = t ")"
+      if (!(id in text)) order[++nf] = id
+      text[id] = t
+      dead[id] = ($0 ~ /^- \[[ xX]] ~~/ || $0 ~ /\(out of scope\)$/)
+      ticked[id] = ($0 ~ /^- \[[xX]]/)
+      next
+    }
+    /^(CORRECTION|COMMENT) F[0-9]+:/ {
+      kind = $0; sub(/ .*/, "", kind)
+      id = $0; sub(/^[A-Z]+ /, "", id); sub(/:.*/, "", id)
+      t = $0; sub(/^[^:]*:[ \t]*/, "", t)
+      n++; nkind[n] = kind; nid[n] = id; ntext[n] = t
+      if (kind == "CORRECTION") corrected[id] = 1
+      next
+    }
+    # Something meant as a correction or comment, in the wrong shape:
+    # indented, list-prefixed, lowercase, or missing its fact number.
+    toupper($0) ~ /^[ \t>*-]*(\[[ X]] )?(CORRECTION|COMMENT)/ && $0 !~ /^COMMENT F[0-9]+ \(seen\):/ {
+      unparsed[++nu] = $0
+      next
+    }
+    END {
+      if (mode == "unconfirmed") {
+        for (i = 1; i <= nf; i++) {
+          id = order[i]
+          if (!dead[id] && !ticked[id] && !corrected[id]) print substr(id, 2)
+        }
+        exit
+      }
+      for (i = 1; i <= n; i++) {
+        id = nid[i]
+        if (!(id in text)) {
+          if (mode == "record") print id " (not in facts.md) " nkind[i] ": " ntext[i]
+          continue
+        }
+        # A correction is moot once its fact is struck or out of scope; a
+        # comment still prints once.
+        if (dead[id] && nkind[i] != "COMMENT") continue
+        if (mode == "record") print id " \"" text[id] "\" " nkind[i] ": " ntext[i]
+        else if (nkind[i] == "COMMENT") print substr(id, 2)
+      }
+      if (mode == "record") for (i = 1; i <= nu; i++) print "? unparsed: " unparsed[i]
+    }' "$facts_file"
 }
 
 ranges() { # ranges <prefix> <sorted numbers...>: "Q1–Q3, Q7"
@@ -171,9 +261,9 @@ ranges() { # ranges <prefix> <sorted numbers...>: "Q1–Q3, Q7"
 
 join_comma() { local out="" x; for x in "$@"; do out+="${out:+, }$x"; done; echo "$out"; }
 
-status_line() { # open questions and those waiting on PM
-  [[ -f $questions_file || -f $grill_file ]] || return 0
-  local p f n all open pmq open_parts=() pm_parts=()
+status_line() { # open questions, those waiting on PM, and unconfirmed facts
+  [[ -f $facts_file || -f $questions_file || -f $grill_file ]] || return 0
+  local p f n all open pmq unconf open_parts=() pm_parts=()
   for p in Q G; do
     f=$(qfile $p)
     [[ -f $f ]] || continue
@@ -190,27 +280,37 @@ status_line() { # open questions and those waiting on PM
   local line="Open: none"
   if [[ ${#open_parts[@]} -gt 0 ]]; then line="Open: $(join_comma "${open_parts[@]}")"; fi
   if [[ ${#pm_parts[@]} -gt 0 ]]; then line+=". Waiting on PM: $(join_comma "${pm_parts[@]}")"; fi
+  mapfile -t unconf < <(facts_scan unconfirmed | sort -n)
+  if [[ ${#unconf[@]} -gt 0 ]]; then line+=". Unconfirmed: $(ranges F "${unconf[@]}")"; fi
   echo "$line."
 }
 
-pending() { # what the user wrote in the files that is not recorded yet
-  local p f id rest n keep=0 out=""
+pending() { # print "To record:", then mark the comments it printed as seen
+  local p f id rest n keep=0 out="" scanned seen
   for p in Q G; do
     f=$(qfile $p)
     [[ -f $f ]] || continue
     while IFS=$'\037' read -r id rest; do
       if [[ -n $id ]]; then
         n=${id#"$p"}
-        if closed $p "$n" || logged "$pm_file" $p "$n"; then keep=0; else keep=1; out+="$id: $rest"$'\n'; fi
+        if closed $p "$n" || logged "$pm_file" $p "$n"; then keep=0; else keep=1; out+="$id $rest"$'\n'; fi
       elif [[ $keep -eq 1 ]]; then
         out+="  $rest"$'\n'
       fi
     done < <(awk -v p="$p" '
       function flush(  i) {
-        if (id != "") for (i = 1; i <= k; i++) print (i == 1 ? id : "") "\037" buf[i]
+        if (id != "") for (i = 1; i <= k; i++) print (i == 1 ? id "\037\"" title[id] "\" ANSWER: " : "\037") buf[i]
         id = ""; k = 0
       }
       { sub(/\r$/, "") }
+      index($0, "❓ ") == 1 {
+        flush(); inans = 0
+        q = $0; sub(/^❓ \*\*/, "", q)
+        qid = q; sub(/\*\*.*/, "", qid)
+        t = q; sub(/^[^*]*\*\* - \*\*/, "", t); sub(/\*\*:.*/, "", t)
+        title[qid] = t
+        next
+      }
       $0 ~ ("^ANSWER " p "[0-9]+:") {
         flush()
         s = $0; sub(/^ANSWER /, "", s); id = s; sub(/:.*/, "", id)
@@ -218,33 +318,46 @@ pending() { # what the user wrote in the files that is not recorded yet
         if (s != "") buf[++k] = s
         inans = 1; next
       }
-      /^---[ \t]*$/ || /^### / || index($0, "❓ ") == 1 { flush(); inans = 0; next }
+      /^---[ \t]*$/ || /^### / { flush(); inans = 0; next }
       inans && $0 !~ /^[ \t]*$/ { buf[++k] = $0 }
       END { flush() }' "$f")
   done
-  if [[ -f $facts_file ]]; then
-    out+=$(awk '
-      { sub(/\r$/, "") }
-      /^### / { id = ""; next }
-      /^- (~~)?\*\*F[0-9]+\*\*/ {
-        match($0, /F[0-9]+/); id = substr($0, RSTART, RLENGTH)
-        dead = ($0 ~ /^- ~~/ || $0 ~ /\(out of scope\)$/)
-      }
-      index($0, "CORRECTION: ") {
-        t = $0; sub(/.*CORRECTION: /, "", t)
-        if (id == "") print "F? CORRECTION: " t
-        else if (!dead) print id " CORRECTION: " t
-      }' "$facts_file")
-  fi
+  scanned=$(facts_scan record)
+  if [[ -n $scanned ]]; then out+=$scanned$'\n'; fi
   out=${out%$'\n'}
   if [[ -n $out ]]; then printf 'To record:\n%s\n' "$out"; fi
+
+  [[ $peek -eq 0 ]] || return 0
+  mapfile -t seen < <(facts_scan comments | sort -un)
+  for n in "${seen[@]+"${seen[@]}"}"; do
+    sed -i -E "s/^COMMENT F$n:/COMMENT F$n (seen):/" "$facts_file"
+  done
+  if [[ ${#seen[@]} -gt 0 ]]; then touched+=("$facts_file"); fi
+}
+
+commit() { # commit <message>: commit the touched files, if the task folder is in a git repo
+  [[ ${#touched[@]} -gt 0 ]] || return 0
+  git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
+  local unique
+  mapfile -t unique < <(printf '%s\n' "${touched[@]}" | sort -u)
+  # autocrlf off: the files stay LF in the repo, and Git for Windows stops
+  # warning about line endings on every call.
+  { git -C "$root" -c core.autocrlf=false add -- "${unique[@]}" \
+    && git -C "$root" -c core.autocrlf=false commit -q -m "$1" -- "${unique[@]}"; } \
+    || echo "prep.sh: written, but the git commit failed" >&2
 }
 
 # ── Status only ───────────────────────────────────────────────────────────────
+if [[ $peek -eq 1 ]]; then
+  status_line
+  pending
+  exit 0
+fi
 if [[ -z $facts && -z $questions && -z $grill && -z ${pm//[[:space:]]/} && -z ${oos//[[:space:]]/} ]]; then
   [[ -f $facts_file || -f $questions_file || -f $grill_file ]] || die "nothing for $ticket yet, and nothing to write"
   status_line
   pending
+  commit "#$ticket Comments seen."
   exit 0
 fi
 
@@ -259,13 +372,14 @@ if [[ -n $facts ]]; then
   n=$(highest '\*\*F[0-9]+\*\*' "$facts_file") numbered=""
   while IFS= read -r line; do
     [[ -z $line ]] && continue
+    [[ ! $line =~ $box_re ]] || die "leave out the checkbox; prep.sh adds it: $line"
     [[ ! $line =~ ^-\ \*\*F[0-9]+\*\* ]] || die "leave out fact numbers; prep.sh assigns them: $line"
     if [[ $line =~ ^-\ F([0-9]+)([^0-9]|$) ]] && (( BASH_REMATCH[1] > n )); then
       die "leave out fact numbers; prep.sh assigns them: $line"
     fi
     [[ $line =~ ^-\ (.+) ]] || die "a fact line must start with '- ', got: $line"
     n=$((n + 1))
-    numbered+="- **F$n** ${BASH_REMATCH[1]}"$'\n'
+    numbered+="- [ ] **F$n** ${BASH_REMATCH[1]}"$'\n'
   done <<< "$facts"
   facts=${numbered%$'\n'}
 fi
@@ -278,13 +392,14 @@ fi
 
 seen_facts=""
 if [[ -f $facts_file ]]; then
-  seen_facts=$(grep -E '^- \*\*F[0-9]+\*\* ' "$facts_file" | sed -E 's/^- \*\*F[0-9]+\*\* //; s/ \(out of scope\)$//')$'\n'
+  seen_facts=$( { grep -E '^- \[[ xX]] \*\*F[0-9]+\*\* ' "$facts_file" || true; } \
+    | sed -E 's/^- \[[ xX]] \*\*F[0-9]+\*\* //; s/ \(out of scope\)$//')$'\n'
 fi
 if [[ -n $facts ]]; then
   next=$(( $(highest '\*\*F[0-9]+\*\*' "$facts_file") + 1 ))
   while IFS= read -r line; do
     [[ -z $line ]] && continue
-    [[ $line =~ ^-\ \*\*F([0-9]+)\*\*\ .+ ]] || die "a fact line must look like '- **F$next** <fact>', got: $line"
+    [[ $line =~ $new_fact_re ]] || die "a fact line must look like '- [ ] **F$next** <fact>', got: $line"
     n=${BASH_REMATCH[1]}
     [[ $n -eq $next ]] || die "facts must continue from F$next, got F$n"
     new_facts+=("$n")
@@ -360,7 +475,6 @@ done <<< "$oos"
 
 # ── Write ─────────────────────────────────────────────────────────────────────
 mkdir -p "$ticket_dir"
-touched=()
 batch=""
 oos_text=""
 
@@ -379,7 +493,7 @@ fi
 
 for pair in "${replaces[@]+"${replaces[@]}"}"; do
   old=${pair%%:*} new=${pair##*:}
-  sed -i "s/^- \(\*\*F$old\*\* .*\)\$/- ~~\1~~ replaced by F$new/" "$facts_file"
+  sed -i "s/^- \(\[[ xX]]\) \(\*\*F$old\*\* .*\)\$/- \1 ~~\2~~ replaced by F$new/" "$facts_file"
 done
 
 while IFS= read -r line; do
@@ -392,8 +506,8 @@ while IFS= read -r line; do
   [[ -z ${line//[[:space:]]/} ]] && continue
   if [[ $line =~ ^F([0-9]+)$ ]]; then
     n=${BASH_REMATCH[1]}
-    text=$(fact_line "$n" | sed -E "s/^- \*\*F$n\*\* //")
-    sed -i "/^- \*\*F$n\*\* /s/\$/ (out of scope)/" "$facts_file"
+    text=$(fact_line "$n" | sed -E "s/^- \[[ xX]] \*\*F$n\*\* //")
+    sed -i "/^- \[[ xX]] \*\*F$n\*\* /s/\$/ (out of scope)/" "$facts_file"
     printf '#%s F%s %s\n' "$ticket" "$n" "$text" >> "$oos_file"
     touched+=("$facts_file")
   elif [[ $line =~ ^([QG])([0-9]+)$ ]]; then
@@ -431,12 +545,4 @@ status=$(status_line)
 if [[ -n $status ]]; then summary+=" $status"; fi
 echo "$summary"
 pending
-
-if git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  mapfile -t unique < <(printf '%s\n' "${touched[@]}" | sort -u)
-  # autocrlf off: the files stay LF in the repo, and Git for Windows stops
-  # warning about line endings on every call.
-  { git -C "$root" -c core.autocrlf=false add -- "${unique[@]}" \
-    && git -C "$root" -c core.autocrlf=false commit -q -m "#$ticket $written" -- "${unique[@]}"; } \
-    || echo "prep.sh: written, but the git commit failed" >&2
-fi
+commit "#$ticket $written"
