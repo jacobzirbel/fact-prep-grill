@@ -314,25 +314,26 @@ function notes(f) {
 function factCard(f, i, n, left) {
   const id = esc(f.id);
   const open = factPending(f);
+  // The main button sits above the fact, so it stays put however long the
+  // fact is. The row keeps its height when empty, so the text doesn't move.
   let state = '';
+  let main = '';
   let actions;
   if (open) {
+    main = `<button data-act="confirm" data-id="${id}">✓ Confirm</button>`;
     actions = `
-      <label for="comment">Comment (optional, saved with the tick)</label>
+      <label for="comment">Comment (optional, saved when you confirm)</label>
       <textarea id="comment" rows="2" data-draft="${id}:comment"></textarea>
-      <div class="row"><button data-act="confirm" data-id="${id}">✓ Confirm</button></div>
       <label for="correction">Correction</label>
       <textarea id="correction" rows="2" data-draft="${id}:correction"></textarea>
       <div class="row"><button data-act="correct" data-id="${id}">Send correction</button></div>`;
   } else if (f.ticked) {
     state = ' <span class="done">✓ Confirmed</span>';
+    main = `<button class="secondary" data-act="untick" data-id="${id}">Untick</button>`;
     actions = `
       <label for="comment">Add a comment</label>
       <textarea id="comment" rows="2" data-draft="${id}:comment"></textarea>
-      <div class="row">
-        <button data-act="comment" data-id="${id}">Add comment</button>
-        <button class="secondary" data-act="untick" data-id="${id}">Untick</button>
-      </div>`;
+      <div class="row"><button data-act="comment" data-id="${id}">Add comment</button></div>`;
   } else {
     state = ' <span class="done">Correction sent</span>';
     actions = '';
@@ -340,6 +341,7 @@ function factCard(f, i, n, left) {
   return `
     ${nav(i, n, `${left} left`)}
     <div class="card">
+      <div class="row main">${main}</div>
       <div class="id">${id}${state}</div>
       <div class="text">${inline(f.text)}</div>
       ${notes(f)}
@@ -432,6 +434,7 @@ function render() {
   textarea { width: 100%; box-sizing: border-box; font-family: inherit; font-size: inherit;
     color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); }
   .row { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+  .row.main { margin: 0 0 10px; min-height: 26px; }
   button { color: var(--vscode-button-foreground); background: var(--vscode-button-background); border: none; padding: 4px 10px; cursor: pointer; }
   button.secondary { color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); }
   button:disabled { opacity: 0.4; cursor: default; }
