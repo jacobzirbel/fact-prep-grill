@@ -155,51 +155,50 @@ async function load(dir) {
 }
 
 // ── Edits ────────────────────────────────────────────────────────────────────
-// Every edit goes through the open document and saves at once, so an editor
-// showing the file stays in step, and prep.sh never finds unsaved edits.
+// Every edit reads the file from disk, changes it, and writes it straight back,
+// keeping its line endings. Going through VS Code's document and save() fails
+// when VS Code holds a copy older than what prep.sh last wrote. An editor tab
+// showing the file reloads by itself. One with unsaved edits is refused, so
+// the write never lands on top of the user's typing.
 
-async function edit(file, fn) {
+function edit(file, fn) {
   const name = path.basename(file);
-  const doc = await vscode.workspace.openTextDocument(file);
-  // Saving would also write the user's own unsaved edits, or fight a newer
-  // version prep.sh just wrote.
-  if (doc.isDirty) throw new Error(`${name} has unsaved changes; save or revert it first`);
-  const eol = doc.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n';
-  const we = new vscode.WorkspaceEdit();
-  fn(doc, we, eol);
-  if (!(await vscode.workspace.applyEdit(we))) throw new Error(`could not edit ${name}`);
-  if (!(await doc.save())) throw new Error(`could not save ${name}; it may have changed on disk`);
+  const uri = vscode.Uri.file(file).toString();
+  const open = vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri);
+  if (open && open.isDirty) throw new Error(`${name} has unsaved changes; save or revert it first`);
+  const text = fs.readFileSync(file, 'utf8');
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  const lines = text.split(/\r?\n/);
+  fn(lines);
+  fs.writeFileSync(file, lines.join(eol));
 }
 
-/** Finds the fact's line again at edit time, in case the file moved on. */
-function factLine(doc, id) {
-  for (let i = 0; i < doc.lineCount; i++) {
-    const m = FACT_RE.exec(doc.lineAt(i).text);
-    if (m && m[3] === id) return i;
-  }
-  throw new Error(`${id} is no longer in facts.md`);
+/** Finds the fact's line at edit time, in case the file moved on. */
+function factLine(lines, id) {
+  const i = lines.findIndex((l) => { const m = FACT_RE.exec(l); return !!m && m[3] === id; });
+  if (i < 0) throw new Error(`${id} is no longer in facts.md`);
+  return i;
 }
 
 /** Collapses a text box's value to one line: prep.sh reads these one line each. */
 const oneLine = (s) => s.replace(/\s+/g, ' ').trim();
 
 function tick(dir, id) {
-  return edit(path.join(dir, 'facts.md'), (doc, we) => {
-    const i = factLine(doc, id);
-    we.replace(doc.uri, new vscode.Range(i, 0, i, 5), '- [x]');
+  edit(path.join(dir, 'facts.md'), (lines) => {
+    const i = factLine(lines, id);
+    lines[i] = '- [x]' + lines[i].slice(5);
   });
 }
 
 /** Adds "<KIND> Fn: text" after the last line of the fact's batch. */
 function addNote(dir, kind, id, text) {
-  return edit(path.join(dir, 'facts.md'), (doc, we, eol) => {
-    let end = factLine(doc, id);
-    for (let i = end + 1; i < doc.lineCount; i++) {
-      const t = doc.lineAt(i).text;
-      if (t.startsWith('### ')) break;
-      if (t.trim()) end = i;
+  edit(path.join(dir, 'facts.md'), (lines) => {
+    let end = factLine(lines, id);
+    for (let i = end + 1; i < lines.length; i++) {
+      if (lines[i].startsWith('### ')) break;
+      if (lines[i].trim()) end = i;
     }
-    we.insert(doc.uri, doc.lineAt(end).range.end, `${eol}${kind} ${id}: ${oneLine(text)}`);
+    lines.splice(end + 1, 0, `${kind} ${id}: ${oneLine(text)}`);
   });
 }
 
@@ -209,21 +208,17 @@ function answer(q, text) {
   // end the block early for prep.sh; a leading space keeps it plain text.
   const lines = text.split(/\r?\n/).map((l) => l.trimEnd()).filter((l) => l.trim())
     .map((l, i) => (i > 0 && /^(---\s*$|### |❓ |ANSWER [QG]\d+:)/.test(l) ? ' ' + l : l));
-  return edit(q.file, (doc, we, eol) => {
-    let start = -1;
-    for (let i = 0; i < doc.lineCount; i++) {
-      if (doc.lineAt(i).text.startsWith(`ANSWER ${q.id}:`)) { start = i; break; }
-    }
+  edit(q.file, (file) => {
+    const start = file.findIndex((l) => l.startsWith(`ANSWER ${q.id}:`));
     if (start < 0) throw new Error(`ANSWER ${q.id}: is no longer in ${path.basename(q.file)}`);
     let end = start;
-    for (let i = start + 1; i < doc.lineCount; i++) {
-      const t = doc.lineAt(i).text;
+    for (let i = start + 1; i < file.length; i++) {
+      const t = file[i];
       if (/^---\s*$/.test(t) || t.startsWith('### ') || t.startsWith('❓ ')) break;
       if (t.trim()) end = i;
     }
     const first = `ANSWER ${q.id}:${lines.length ? ' ' + lines[0] : ''}`;
-    we.replace(doc.uri, new vscode.Range(start, 0, end, doc.lineAt(end).text.length),
-      [first, ...lines.slice(1)].join(eol));
+    file.splice(start, end - start + 1, first, ...lines.slice(1));
   });
 }
 
