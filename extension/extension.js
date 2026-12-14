@@ -188,7 +188,7 @@ function advance(t, from) {
 // ── Actions ──────────────────────────────────────────────────────────────────
 
 async function onMessage(msg) {
-  if (!dir || !ticket) return;
+  if (!dir || !ticket) { idle(); return; }
   if (msg.type === 'tab' || msg.type === 'nav') {
     if (msg.type === 'tab') tab = msg.tab;
     else {
@@ -199,7 +199,9 @@ async function onMessage(msg) {
     render();
     return;
   }
-  if (busy) return;
+  // Every edit ends in "idle", so the panel gives back the buttons it greyed
+  // out, even when the edit was ignored or changed nothing.
+  if (busy) { idle(); return; }
   busy = true;
   let next = false; // move on to the next pending item afterwards
   try {
@@ -234,12 +236,17 @@ async function onMessage(msg) {
   } finally {
     busy = false;
   }
-  html = ''; // re-enable the buttons the click disabled, even if nothing changed
   // Move on once fresh data lands: this refresh may be overtaken by the file
   // watcher's, and only the refresh that lands has the edit in it.
   if (next) advanceFrom = { tab, id: msg.id };
-  await refresh();
+  try {
+    await refresh();
+  } finally {
+    idle();
+  }
 }
+
+const idle = () => { panel?.webview.postMessage({ type: 'idle' }); };
 
 // ── Rendering ────────────────────────────────────────────────────────────────
 
@@ -423,24 +430,39 @@ function render() {
     keep();
   };
 
+  // One edit at a time: an edit greys out the buttons that were live, and the
+  // extension's "idle" message gives back exactly those. A re-render isn't
+  // enough: an edit that changes nothing leaves the page as it was.
+  let held = [];
+  const hold = () => {
+    held = [...document.querySelectorAll('button')].filter((x) => !x.disabled);
+    for (const x of held) x.disabled = true;
+  };
+  window.addEventListener('message', (e) => {
+    if (e.data && e.data.type === 'idle') { for (const x of held) x.disabled = false; held = []; }
+  });
+
+  /** The message a button sends, or null when there's nothing to send. */
+  const message = (b) => {
+    const id = b.dataset.id;
+    const text = (field) => val(field).trim() ? val(field) : null;
+    switch (b.dataset.act) {
+      case 'confirm': return { type: 'confirm', id, comment: val('comment') };
+      case 'untick': return { type: 'untick', id };
+      case 'comment': return text('comment') && { type: 'comment', id, text: val('comment') };
+      case 'correct': return text('correction') && { type: 'correct', id, text: val('correction') };
+      case 'answer': return text('answer') && { type: 'answer', id, text: val('answer') };
+      case 'quick': return { type: 'answer', id, text: b.dataset.text };
+    }
+    return null;
+  };
+
   document.body.addEventListener('click', (e) => {
     const b = e.target.closest('button[data-act]');
     if (!b || b.disabled) return;
-    const id = b.dataset.id;
-    if (id && b.dataset.act !== 'acceptRec') {
-      sent(id);
-      // One edit at a time; the re-render after it enables them again.
-      for (const x of document.querySelectorAll('button')) x.disabled = true;
-    }
     switch (b.dataset.act) {
       case 'tab': return vscode.postMessage({ type: 'tab', tab: b.dataset.tab });
       case 'nav': return vscode.postMessage({ type: 'nav', delta: Number(b.dataset.delta) });
-      case 'confirm': return vscode.postMessage({ type: 'confirm', id, comment: val('comment') });
-      case 'correct': return vscode.postMessage({ type: 'correct', id, text: val('correction') });
-      case 'comment': return vscode.postMessage({ type: 'comment', id, text: val('comment') });
-      case 'untick': return vscode.postMessage({ type: 'untick', id });
-      case 'answer': return vscode.postMessage({ type: 'answer', id, text: val('answer') });
-      case 'quick': return vscode.postMessage({ type: 'answer', id, text: b.dataset.text });
       case 'acceptRec': {
         const a = document.getElementById('answer');
         a.value = document.getElementById('rec').value;
@@ -450,6 +472,11 @@ function render() {
         return;
       }
     }
+    const msg = message(b);
+    if (!msg) return; // an empty box: nothing to save
+    sent(msg.id);
+    hold();
+    vscode.postMessage(msg);
   });
 </script>
 </body></html>`;
