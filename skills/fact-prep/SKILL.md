@@ -93,7 +93,7 @@ Write each question plain, as in the example: a `Q <title>` line, then body line
 
 Your message is the line the script printed, such as `Batch 3: F20–F22, Q6–Q8 appended. Open: Q6–Q8. Unconfirmed: F20–F22.`, plus at most one sentence, and only if that sentence changes the user's next decision.
 
-The user answers in the files, in chat, or both. When they say they answered in the files, run the script with `< /dev/null`. Its `To record:` lists what they wrote that isn't recorded yet, with the number and title or text it points at:
+The user answers in the files, in chat, or both. When they answered in the files, or just say "done", get the answers by running the script with `< /dev/null`. Don't ask them to paste answers, and don't read the files for them. Its `To record:` lists what they wrote that isn't recorded yet, with the number and title or text it points at:
 
 ```
 To record:

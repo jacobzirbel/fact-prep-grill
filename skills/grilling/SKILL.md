@@ -80,7 +80,7 @@ The script writes the batch header and commits. If it refuses, fix what it names
 
 ## Answers
 
-The user answers in chat, or in the files: after `ANSWER Gn:` in grilling.md, or as `CORRECTION Fn: ` and `COMMENT Fn: ` lines in facts.md. When they say they answered in the files, run the script with `< /dev/null`. Its `To record:` lists what isn't recorded yet, with the title or text each line points at:
+The user answers in chat, or in the files: after `ANSWER Gn:` in grilling.md, or as `CORRECTION Fn: ` and `COMMENT Fn: ` lines in facts.md. When they answered in the files, or just say "done", get the answers by running the script with `< /dev/null`. Don't ask them to paste answers, and don't read the files for them. Its `To record:` lists what isn't recorded yet, with the title or text each line points at:
 
 ```
 To record:
