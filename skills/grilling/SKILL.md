@@ -84,9 +84,9 @@ The user answers in chat, or in the files: after `ANSWER Gn:` in grilling.md, or
 
 ```
 To record:
-G6 "Who can change the cap?" ANSWER: product, through the admin page
 F23 "Retries are capped at 3." CORRECTION: the cap is 5
 F24 "Retry state lives in a server table." COMMENT: same table as the audit log
+G6 "Who can change the cap?" ANSWER: product, through the admin page
 ```
 
 Record everything under `To record:` in your next call, whether it came from `< /dev/null` or followed a write. A comment is printed only once. A line marked `(not in facts.md)` or `? unparsed:` is the user's, in a shape the script can't place: record it if its meaning is plain, otherwise ask. It keeps printing until the user fixes it in the file.

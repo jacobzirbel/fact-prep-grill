@@ -287,6 +287,9 @@ status_line() { # open questions, those waiting on PM, and unconfirmed facts
 
 pending() { # print "To record:", then mark the comments it printed as seen
   local p f id rest n keep=0 out="" scanned seen
+  # Facts first: a correction can change what an answer rests on.
+  scanned=$(facts_scan record)
+  if [[ -n $scanned ]]; then out+=$scanned$'\n'; fi
   for p in Q G; do
     f=$(qfile $p)
     [[ -f $f ]] || continue
@@ -322,8 +325,6 @@ pending() { # print "To record:", then mark the comments it printed as seen
       inans && $0 !~ /^[ \t]*$/ { buf[++k] = $0 }
       END { flush() }' "$f")
   done
-  scanned=$(facts_scan record)
-  if [[ -n $scanned ]]; then out+=$scanned$'\n'; fi
   out=${out%$'\n'}
   if [[ -n $out ]]; then printf 'To record:\n%s\n' "$out"; fi
 

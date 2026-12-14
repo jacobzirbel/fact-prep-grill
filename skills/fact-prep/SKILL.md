@@ -97,9 +97,9 @@ The user answers in the files, in chat, or both. When they answered in the files
 
 ```
 To record:
-Q6 "Where should retry state live?" ANSWER: B, server table
 F12 "Retries are global." CORRECTION: per-user, not global
 F14 "Tokens expire after 1h." COMMENT: same for refresh tokens
+Q6 "Where should retry state live?" ANSWER: B, server table
 ```
 
 Record everything under `To record:` in your next call, whether it came from `< /dev/null` or followed a write. A comment is printed only once. A line marked `(not in facts.md)` or `? unparsed:` is the user's, in a shape the script can't place: record it if its meaning is plain, otherwise ask. It keeps printing until the user fixes it in the file.

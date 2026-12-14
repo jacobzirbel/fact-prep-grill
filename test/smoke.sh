@@ -42,9 +42,9 @@ sed -i 's/^ANSWER Q1:$/ANSWER Q1: yes, first/' .prep/T1/questions.md
 printf 'CORRECTION F2: it is the third fact\nCOMMENT F1: also true on Tuesdays\n' >> .prep/T1/facts.md
 expected='Open: Q1.
 To record:
-Q1 "First question?" ANSWER: yes, first
 F2 "Second fact." CORRECTION: it is the third fact
-F1 "First fact." COMMENT: also true on Tuesdays'
+F1 "First fact." COMMENT: also true on Tuesdays
+Q1 "First question?" ANSWER: yes, first'
 before=$(cat .prep/T1/facts.md)
 out=$("$BASH" "$prep" --peek .prep/T1 <<< $'@facts\n- Ignored by peek.')
 check "peek shows the comment" "$expected" "$out"
@@ -57,8 +57,8 @@ check "status shows answer, correction, comment" "$expected" "$out"
 out=$(prep < /dev/null)
 check "comment prints once" 'Open: Q1.
 To record:
-Q1 "First question?" ANSWER: yes, first
-F2 "Second fact." CORRECTION: it is the third fact' "$out"
+F2 "Second fact." CORRECTION: it is the third fact
+Q1 "First question?" ANSWER: yes, first' "$out"
 
 # 4. The model records it all.
 out=$(prep <<'EOF'
