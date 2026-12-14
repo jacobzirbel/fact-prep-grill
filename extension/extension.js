@@ -18,9 +18,6 @@ let ticket;
 let tab = 'facts';            // 'facts' | 'questions'
 /** @type {{ facts: string | null, questions: string | null }} */
 const pos = { facts: null, questions: null }; // the item on screen, by id
-/** @type {{ tab: string, id: string } | null} */
-let advanceFrom = null;       // after an edit: move past this item once fresh data lands
-let busy = false;             // an edit is running; ignore clicks until it's done
 let generation = 0;           // only the newest refresh may land
 let nonce = '';               // per panel, so an unchanged page can skip re-rendering
 let html = '';                // the page last rendered
@@ -93,10 +90,7 @@ async function refresh() {
     bar.tooltip = t.peek.error;
   }
   bar.show();
-  if (panel && d === dir) {
-    if (advanceFrom) { advance(advanceFrom.tab, advanceFrom.id); advanceFrom = null; }
-    render();
-  }
+  if (panel && d === dir) render();
 }
 
 async function review() {
@@ -109,7 +103,7 @@ async function review() {
       { enableScripts: true, retainContextWhenHidden: true });
     nonce = crypto.randomBytes(16).toString('hex');
     html = '';
-    panel.onDidDispose(() => { panel = undefined; dir = undefined; ticket = undefined; advanceFrom = null; refresh(); });
+    panel.onDidDispose(() => { panel = undefined; dir = undefined; ticket = undefined; refresh(); });
     panel.webview.onDidReceiveMessage(onMessage);
   }
   panel.title = `Prep: ${path.basename(d)}`;
@@ -199,54 +193,95 @@ async function onMessage(msg) {
     render();
     return;
   }
-  // Every edit ends in "idle", so the panel gives back the buttons it greyed
-  // out, even when the edit was ignored or changed nothing.
-  if (busy) { idle(); return; }
-  busy = true;
-  let next = false; // move on to the next pending item afterwards
+  // The write is a quick synchronous file edit; prep.sh --peek is what's slow,
+  // so it runs afterwards in the background. The panel moves on as soon as
+  // the write succeeds, from its own copy of the change. If the write fails,
+  // it stays put and says why.
+  let wrote = false;
   try {
-    switch (msg.type) {
-      case 'confirm':
-        prep.tick(dir, msg.id);
-        if (msg.comment.trim()) prep.addNote(dir, 'COMMENT', msg.id, msg.comment);
-        next = true;
-        break;
-      case 'untick':
-        prep.tick(dir, msg.id, false);
-        break;
-      case 'comment':
-        if (msg.text.trim()) prep.addNote(dir, 'COMMENT', msg.id, msg.text);
-        break;
-      case 'correct':
-        if (!msg.text.trim()) break;
-        prep.addNote(dir, 'CORRECTION', msg.id, msg.text);
-        next = true;
-        break;
-      case 'answer': {
-        const q = ticket.questions.get(msg.id);
-        if (!q || !msg.text.trim()) break;
-        prep.answer(q, msg.text);
-        next = true;
-        break;
-      }
-    }
+    wrote = write(msg);
   } catch (e) {
     vscode.window.showErrorMessage(`Prep: ${e instanceof Error ? e.message : e}`);
-    next = false;
-  } finally {
-    busy = false;
+    refresh(); // part of an edit may have landed; catch up with the files
   }
-  // Move on once fresh data lands: this refresh may be overtaken by the file
-  // watcher's, and only the refresh that lands has the edit in it.
-  if (next) advanceFrom = { tab, id: msg.id };
-  try {
-    await refresh();
-  } finally {
-    idle();
+  if (wrote) {
+    applyLocally(msg);
+    if (msg.type === 'confirm' || msg.type === 'correct' || msg.type === 'answer') advance(tab, msg.id);
   }
+  render();
+  idle(); // give back the buttons the panel greyed out, even if nothing changed
+  // Brings To record and the status line up to date. Starting it also voids
+  // any refresh already running, which read the files before this edit.
+  if (wrote) refresh();
 }
 
 const idle = () => { panel?.webview.postMessage({ type: 'idle' }); };
+
+/** Writes the edit to the file. False when there was nothing to write. */
+function write(msg) {
+  if (!dir || !ticket) return false;
+  switch (msg.type) {
+    case 'confirm':
+      prep.tick(dir, msg.id);
+      if (msg.comment.trim()) prep.addNote(dir, 'COMMENT', msg.id, msg.comment);
+      return true;
+    case 'untick':
+      prep.tick(dir, msg.id, false);
+      return true;
+    case 'comment':
+    case 'correct':
+      if (!msg.text.trim()) return false;
+      prep.addNote(dir, msg.type === 'comment' ? 'COMMENT' : 'CORRECTION', msg.id, msg.text);
+      return true;
+    case 'answer': {
+      const q = ticket.questions.get(msg.id);
+      if (!q || !msg.text.trim()) return false;
+      prep.answer(q, msg.text);
+      return true;
+    }
+  }
+  return false;
+}
+
+const byNumber = (a, b) => Number(a.slice(1)) - Number(b.slice(1));
+const oneLine = (s) => s.replace(/\s+/g, ' ').trim();
+
+/**
+ * Makes the same change to the panel's copy of the ticket that write() made
+ * to the file, so the panel can move on before prep.sh --peek reports back.
+ */
+function applyLocally(msg) {
+  if (!ticket) return;
+  const p = peekOk();
+  const f = ticket.facts.get(msg.id);
+  const q = ticket.questions.get(msg.id);
+  const settled = () => { if (p) p.unconfirmed = p.unconfirmed.filter((x) => x !== msg.id); };
+  switch (msg.type) {
+    case 'confirm':
+      if (f) {
+        f.ticked = true;
+        if (msg.comment.trim()) f.notes.push({ kind: 'COMMENT', text: oneLine(msg.comment), seen: false });
+      }
+      settled();
+      break;
+    case 'untick':
+      if (f) f.ticked = false;
+      if (p && f && !f.notes.some((n) => n.kind === 'CORRECTION') && !p.unconfirmed.includes(msg.id)) {
+        p.unconfirmed = [...p.unconfirmed, msg.id].sort(byNumber);
+      }
+      break;
+    case 'comment':
+      if (f) f.notes.push({ kind: 'COMMENT', text: oneLine(msg.text), seen: false });
+      break;
+    case 'correct':
+      if (f) f.notes.push({ kind: 'CORRECTION', text: oneLine(msg.text), seen: false });
+      settled();
+      break;
+    case 'answer':
+      if (q) q.answer = msg.text.split(/\r?\n/).filter((l) => l.trim());
+      break;
+  }
+}
 
 // ── Rendering ────────────────────────────────────────────────────────────────
 
