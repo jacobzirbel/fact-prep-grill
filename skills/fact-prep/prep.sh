@@ -250,7 +250,7 @@ facts_scan() { # facts_scan <unconfirmed|record|comments>: read facts.md
         # A correction is moot once its fact is struck or out of scope; a
         # comment still prints once.
         if (dead[id] && nkind[i] != "COMMENT") continue
-        if (mode == "record") print id (titles ? " \"" text[id] "\"" : "") " " nkind[i] ": " ntext[i]
+        if (mode == "record") print id (titles == "1" ? " \"" text[id] "\"" : "") " " nkind[i] ": " ntext[i]
         else if (nkind[i] == "COMMENT") print substr(id, 2)
       }
       if (mode == "record") for (i = 1; i <= nu; i++) print "? unparsed: " unparsed[i]
@@ -317,7 +317,7 @@ pending() { # print "To record:", then mark the comments it printed as seen
       fi
     done < <(awk -v p="$p" -v titles="$peek" '
       function flush(  i) {
-        if (id != "") for (i = 1; i <= k; i++) print (i == 1 ? id "\037" (titles ? "\"" title[id] "\" " : "") "ANSWER: " : "\037") buf[i]
+        if (id != "") for (i = 1; i <= k; i++) print (i == 1 ? id "\037" (titles == "1" ? "\"" title[id] "\" " : "") "ANSWER: " : "\037") buf[i]
         id = ""; k = 0
       }
       { sub(/\r$/, "") }
