@@ -68,11 +68,9 @@
 # beside them.
 #
 #   prep.sh --peek <task folder>/.prep/<ticket>
-# prints the status line and "To record:" without reading stdin, marking
-# comments seen, or writing anything. Its "To record:" lines also quote the
-# fact's text or the question's title, for a person reading them. The editor
-# extension uses it; a model never should, since a comment it peeks at would
-# print again.
+# prints exactly what a call with no input would, without reading stdin,
+# marking comments seen, or writing anything. The editor extension uses it; a
+# model never should, since a comment it peeks at would print again.
 set -euo pipefail
 export LC_ALL=C
 
@@ -207,12 +205,11 @@ facts_scan() { # facts_scan <unconfirmed|record|comments>: read facts.md
   #   record       the "To record:" lines for corrections and unseen comments
   #   comments     numbers of the facts whose unseen comments "record" prints
   [[ -f $facts_file ]] || return 0
-  awk -v mode="$1" -v titles="$peek" '
+  awk -v mode="$1" '
     { sub(/\r$/, "") }
     /^- \[[ xX]] (~~)?\*\*F[0-9]+\*\* / {
       id = $0; sub(/^- \[[ xX]] (~~)?\*\*/, "", id); sub(/\*\*.*/, "", id)
       t = $0; sub(/^- \[[ xX]] (~~)?\*\*F[0-9]+\*\* /, "", t)
-      if (sub(/~~ replaced by /, " (struck, replaced by ", t)) t = t ")"
       if (!(id in text)) order[++nf] = id
       text[id] = t
       dead[id] = ($0 ~ /^- \[[ xX]] ~~/ || $0 ~ /\(out of scope\)$/)
@@ -250,7 +247,7 @@ facts_scan() { # facts_scan <unconfirmed|record|comments>: read facts.md
         # A correction is moot once its fact is struck or out of scope; a
         # comment still prints once.
         if (dead[id] && nkind[i] != "COMMENT") continue
-        if (mode == "record") print id (titles == "1" ? " \"" text[id] "\"" : "") " " nkind[i] ": " ntext[i]
+        if (mode == "record") print id " " nkind[i] ": " ntext[i]
         else if (nkind[i] == "COMMENT") print substr(id, 2)
       }
       if (mode == "record") for (i = 1; i <= nu; i++) print "? unparsed: " unparsed[i]
@@ -315,20 +312,13 @@ pending() { # print "To record:", then mark the comments it printed as seen
       elif [[ $keep -eq 1 ]]; then
         out+="  $rest"$'\n'
       fi
-    done < <(awk -v p="$p" -v titles="$peek" '
+    done < <(awk -v p="$p" '
       function flush(  i) {
-        if (id != "") for (i = 1; i <= k; i++) print (i == 1 ? id "\037" (titles == "1" ? "\"" title[id] "\" " : "") "ANSWER: " : "\037") buf[i]
+        if (id != "") for (i = 1; i <= k; i++) print (i == 1 ? id "\037ANSWER: " : "\037") buf[i]
         id = ""; k = 0
       }
       { sub(/\r$/, "") }
-      index($0, "❓ ") == 1 {
-        flush(); inans = 0
-        q = $0; sub(/^❓ \*\*/, "", q)
-        qid = q; sub(/\*\*.*/, "", qid)
-        t = q; sub(/^[^*]*\*\* - \*\*/, "", t); sub(/\*\*:.*/, "", t)
-        title[qid] = t
-        next
-      }
+      index($0, "❓ ") == 1 { flush(); inans = 0; next }
       $0 ~ ("^ANSWER " p "[0-9]+:") {
         flush()
         s = $0; sub(/^ANSWER /, "", s); id = s; sub(/:.*/, "", id)

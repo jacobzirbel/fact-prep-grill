@@ -42,19 +42,16 @@ sed -i 's/^ANSWER Q1:$/ANSWER Q1: yes, first/' .prep/T1/questions.md
 printf 'CORRECTION F2: it is the third fact\nCOMMENT F1: also true on Tuesdays\n' >> .prep/T1/facts.md
 before=$(cat .prep/T1/facts.md)
 out=$("$BASH" "$prep" --peek .prep/T1 <<< $'@facts\n- F3 Ignored by peek.')
-check "peek shows the comment, with titles" 'Open: Q1. Next: F3, Q2, G1.
-To record:
-F2 "Second fact." CORRECTION: it is the third fact
-F1 "First fact." COMMENT: also true on Tuesdays
-Q1 "First question?" ANSWER: yes, first' "$out"
-check "peek ignores stdin and changes nothing" "$before" "$(cat .prep/T1/facts.md)"
-check "peek on a ticket with no files prints nothing" "" "$("$BASH" "$prep" --peek .prep/T9)"
-out=$(prep < /dev/null)
-check "status shows answer, correction, comment, no titles" 'Open: Q1. Next: F3, Q2, G1.
+expected='Open: Q1. Next: F3, Q2, G1.
 To record:
 F2 CORRECTION: it is the third fact
 F1 COMMENT: also true on Tuesdays
-Q1 ANSWER: yes, first' "$out"
+Q1 ANSWER: yes, first'
+check "peek shows the comment" "$expected" "$out"
+check "peek ignores stdin and changes nothing" "$before" "$(cat .prep/T1/facts.md)"
+check "peek on a ticket with no files prints nothing" "" "$("$BASH" "$prep" --peek .prep/T9)"
+out=$(prep < /dev/null)
+check "status matches peek exactly" "$expected" "$out"
 
 # 3. The comment prints once.
 out=$(prep < /dev/null)
