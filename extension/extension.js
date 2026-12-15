@@ -19,8 +19,9 @@ let tab = 'facts';            // 'facts' | 'questions'
 /** @type {{ facts: string | null, questions: string | null }} */
 const pos = { facts: null, questions: null }; // the item on screen, by id
 let generation = 0;           // only the newest refresh may land
-let nonce = '';               // per panel, so an unchanged page can skip re-rendering
-let html = '';                // the page last rendered
+let nonce = '';               // per panel, for the page's script
+/** @type {Record<string, string> | null} */
+let shown = null;             // the regions the page shows, once it is loaded
 /** @type {string | null} */
 let lastSeen = null;          // the last ticket a tab or editor showed
 /** @type {vscode.StatusBarItem} */
@@ -102,7 +103,7 @@ async function review() {
     panel = vscode.window.createWebviewPanel('factPrep', 'Prep', vscode.ViewColumn.Beside,
       { enableScripts: true, retainContextWhenHidden: true });
     nonce = crypto.randomBytes(16).toString('hex');
-    html = '';
+    shown = null;
     panel.onDidDispose(() => { panel = undefined; dir = undefined; ticket = undefined; refresh(); });
     panel.webview.onDidReceiveMessage(onMessage);
   }
@@ -182,6 +183,9 @@ function advance(t, from) {
 // ── Actions ──────────────────────────────────────────────────────────────────
 
 async function onMessage(msg) {
+  // The page's script has loaded: send every region, in case an update went
+  // out before it could listen.
+  if (msg.type === 'ready') { if (shown) panel?.webview.postMessage({ type: 'update', regions: shown }); return; }
   if (!dir || !ticket) { idle(); return; }
   if (msg.type === 'tab' || msg.type === 'nav') {
     if (msg.type === 'tab') tab = msg.tab;
@@ -411,7 +415,28 @@ function render() {
   }
   const record = p.ok && p.toRecord.length
     ? `<h3>To record</h3><pre class="record">${esc(p.toRecord.join('\n'))}</pre>` : '';
-  const page = `<!DOCTYPE html>
+  /** @type {Record<string, string>} */
+  const regions = {
+    tabs: `
+    <button class="${tab === 'facts' ? 'on' : 'secondary'}" data-act="tab" data-tab="facts">Facts (${factsLeft})</button>
+    <button class="${tab === 'questions' ? 'on' : 'secondary'}" data-act="tab" data-tab="questions">Questions (${questionsLeft})</button>`,
+    status: p.ok ? esc(p.status || 'Nothing written for this ticket yet.') : '',
+    main,
+    record,
+  };
+  // Replacing the page throws away focus and the caret, and prep.sh --peek
+  // reports back while you type. So the page is written once, and after that
+  // only the regions that changed are sent to it.
+  if (shown) {
+    /** @type {Record<string, string>} */
+    const changed = {};
+    for (const k of Object.keys(regions)) if (regions[k] !== shown[k]) changed[k] = regions[k];
+    shown = regions;
+    if (Object.keys(changed).length) panel.webview.postMessage({ type: 'update', regions: changed });
+    return;
+  }
+  shown = regions;
+  panel.webview.html = `<!DOCTYPE html>
 <html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';">
 <style>
@@ -444,13 +469,10 @@ function render() {
   .error pre { white-space: pre-wrap; }
 </style></head>
 <body>
-  <div class="tabs">
-    <button class="${tab === 'facts' ? 'on' : 'secondary'}" data-act="tab" data-tab="facts">Facts (${factsLeft})</button>
-    <button class="${tab === 'questions' ? 'on' : 'secondary'}" data-act="tab" data-tab="questions">Questions (${questionsLeft})</button>
-  </div>
-  <div class="status">${p.ok ? esc(p.status || 'Nothing written for this ticket yet.') : ''}</div>
-  ${main}
-  ${record}
+  <div class="tabs" id="r-tabs">${regions.tabs}</div>
+  <div class="status" id="r-status">${regions.status}</div>
+  <div id="r-main">${regions.main}</div>
+  <div id="r-record">${regions.record}</div>
 <script nonce="${nonce}">
   const vscode = acquireVsCodeApi();
   const val = (id) => { const el = document.getElementById(id); return el ? el.value : ''; };
@@ -459,10 +481,35 @@ function render() {
   // you type. Drafts are kept per item and field, and dropped once sent.
   const drafts = (vscode.getState() || {}).drafts || {};
   const keep = () => vscode.setState({ drafts });
-  for (const t of document.querySelectorAll('textarea[data-draft]')) {
-    if (drafts[t.dataset.draft] !== undefined) t.value = drafts[t.dataset.draft];
-    t.addEventListener('input', () => { drafts[t.dataset.draft] = t.value; keep(); });
-  }
+  const fill = () => {
+    for (const t of document.querySelectorAll('textarea[data-draft]')) {
+      if (drafts[t.dataset.draft] !== undefined) t.value = drafts[t.dataset.draft];
+    }
+  };
+  fill();
+  document.body.addEventListener('input', (e) => {
+    const t = e.target;
+    if (t instanceof HTMLTextAreaElement && t.dataset.draft) { drafts[t.dataset.draft] = t.value; keep(); }
+  });
+
+  // Swaps in the regions that changed. If the box you're typing in is
+  // redrawn, its draft, focus, caret and scroll come back.
+  const update = (regions) => {
+    const a = document.activeElement;
+    const key = a instanceof HTMLTextAreaElement ? a.dataset.draft : undefined;
+    const caret = key ? [a.selectionStart, a.selectionEnd, a.selectionDirection, a.scrollTop] : null;
+    for (const [k, h] of Object.entries(regions)) {
+      const el = document.getElementById('r-' + k);
+      if (el) el.innerHTML = h;
+    }
+    fill();
+    if (!key || document.activeElement === a) return;
+    const t = [...document.querySelectorAll('textarea[data-draft]')].find((x) => x.dataset.draft === key);
+    if (!t) return;
+    t.focus();
+    t.setSelectionRange(caret[0], caret[1], caret[2]);
+    t.scrollTop = caret[3];
+  };
   const sent = (id) => {
     for (const k of Object.keys(drafts)) if (k.startsWith(id + ':')) delete drafts[k];
     keep();
@@ -478,6 +525,7 @@ function render() {
   };
   window.addEventListener('message', (e) => {
     if (e.data && e.data.type === 'idle') { for (const x of held) x.disabled = false; held = []; }
+    if (e.data && e.data.type === 'update') update(e.data.regions);
   });
 
   /** The message a button sends, or null when there's nothing to send. */
@@ -516,12 +564,9 @@ function render() {
     hold();
     vscode.postMessage(msg);
   });
+  vscode.postMessage({ type: 'ready' });
 </script>
 </body></html>`;
-  // Re-rendering resets focus and the caret, so skip it when nothing changed.
-  if (page === html) return;
-  html = page;
-  panel.webview.html = page;
 }
 
 function deactivate() {}
