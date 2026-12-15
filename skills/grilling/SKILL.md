@@ -38,23 +38,23 @@ F23 is wrong, the cap is 5
 F15 out of scope
 ```
 
-This call records that reply and asks the next round:
+The last status line ended `Next: F30, Q9, G3.` This call records that reply and asks the next round:
 
 ```
 bash ~/.claude/skills/fact-prep/prep.sh <task folder>/.prep/<ticket> <<'EOF'
 @facts
-- Retry state lives in a server table. (G2)
-- Retries are capped at 5. (replaces F23)
+- F30 Retry state lives in a server table. (G2)
+- F31 Retries are capped at 5. (replaces F23)
 @grill
-G What happens to queued retries on deploy?
+G3 What happens to queued retries on deploy?
 A) Drop them: simple, but users lose in-flight work
 B) Drain them first: safe, but deploys wait
 -> B, because lost work breaks the main flow.
-G Who can change the cap?
+G4 Who can change the cap?
 The cap is now 5, but nothing says who owns it.
 Product sets limits elsewhere in this service.
 -> Product
-G Should failed retries alert on-call?
+G5 Should failed retries alert on-call?
 -> No, log them; the client already surfaces the failure.
 @pm
 G1 Do retries need an audit trail? [No]
@@ -63,9 +63,9 @@ F15
 EOF
 ```
 
-Write each question plain, as above: a `G <title>` line, body lines (options start `A)`, `B)`), then one `-> <recommendation>` line. The script adds all the formatting.
+Write each question plain, as above: a `G<n> <title>` line, body lines (options start `A)`, `B)`), then one `-> <recommendation>` line. The script adds all the formatting.
 
-Don't number new facts or questions, and don't box facts; the script numbers them, prints the numbers, and gives each fact a `[ ]` box. Only the user ticks a box. Write a number only to point at something that already exists, as `(G2)`, `(replaces F23)`, `G1` and `F15` do above.
+Number new facts (`- F30 ...`) and questions (`G3 ...`) yourself, going on from the `Next:` numbers in the last status line the script printed. Grilling questions start at G1. The script refuses a batch that skips or repeats a number, and gives each fact a `[ ]` box; don't write one. Only the user ticks a box. To point at something that already exists, use its number, as `(G2)`, `(replaces F23)`, `G1` and `F15` do above.
 
 - An answer is a fact ending in its question: `(G2)`. Every answer cites its question, even when it also replaces a fact.
 - An override ends in `(replaces Fn)`, last on the line. The script strikes the old fact.
@@ -80,13 +80,13 @@ The script writes the batch header and commits. If it refuses, fix what it names
 
 ## Answers
 
-The user answers in chat, or in the files: after `ANSWER Gn:` in grilling.md, or as `CORRECTION Fn: ` and `COMMENT Fn: ` lines in facts.md. When they answered in the files, or just say "done", get the answers by running the script with `< /dev/null`. Don't ask them to paste answers, and don't read the files for them. Its `To record:` lists what isn't recorded yet, with the title or text each line points at:
+The user answers in chat, or in the files: after `ANSWER Gn:` in grilling.md, or as `CORRECTION Fn: ` and `COMMENT Fn: ` lines in facts.md. When they answered in the files, or just say "done", get the answers by running the script with `< /dev/null`. Don't ask them to paste answers, and don't read the files for them. Its `To record:` lists what isn't recorded yet, by number. A number you don't remember is in facts.md or grilling.md:
 
 ```
 To record:
-F23 "Retries are capped at 3." CORRECTION: the cap is 5
-F24 "Retry state lives in a server table." COMMENT: same table as the audit log
-G6 "Who can change the cap?" ANSWER: product, through the admin page
+F23 CORRECTION: the cap is 5
+F24 COMMENT: same table as the audit log
+G6 ANSWER: product, through the admin page
 ```
 
 Record everything under `To record:` in your next call, whether it came from `< /dev/null` or followed a write. A comment is printed only once. A line marked `(not in facts.md)` or `? unparsed:` is the user's, in a shape the script can't place: record it if its meaning is plain, otherwise ask. It keeps printing until the user fixes it in the file.

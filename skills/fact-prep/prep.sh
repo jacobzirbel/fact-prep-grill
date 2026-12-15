@@ -3,13 +3,13 @@
 #
 #   bash ~/.claude/skills/fact-prep/prep.sh <task folder>/.prep/<ticket> <<'EOF'
 #   @facts
-#   - Retries live in the client. (Q4)
-#   - Retries are per-user. (replaces F12)
+#   - F20 Retries live in the client. (Q4)
+#   - F21 Retries are per-user. (replaces F12)
 #   @questions
-#   Q Who owns retry limits?
+#   Q6 Who owns retry limits?
 #   Product or engineering?
 #   -> Product
-#   Q Where should retry state live?
+#   Q7 Where should retry state live?
 #   A) Client memory: simple, but lost on reload
 #   B) Server table: survives reload, needs a migration
 #   -> B, because reload loss breaks the main flow.
@@ -21,15 +21,18 @@
 #   Bulk retry UI
 #   EOF
 #
-# New facts and questions are written without numbers; prep.sh numbers them
-# on from the highest. Numbers are written only to point at what exists:
-# (Q4), (replaces F12), @pm Q3, @oos F15.
-# Each new fact gets an unticked box: "- [ ] **F5** ...". Only the user ticks
-# it, once they have read the fact and agree.
-# Questions are written plain: a "Q <title>" line, then body lines ("A) ..."
+# The model numbers new facts and questions itself, going on from the
+# "Next:" numbers in the status line; prep.sh refuses a batch that skips or
+# repeats a number. A new ticket starts at F1, Q1, G1.
+# Each new fact is written "- F5 <fact>" and gets an unticked box:
+# "- [ ] **F5** ...". Only the user ticks it, once they have read the fact
+# and agree.
+# Questions are written plain: a "Q6 <title>" line, then body lines ("A) ..."
 # for options), then one "-> <recommendation>" line. prep.sh adds the emoji,
 # bold, blank lines, "ANSWER Qn:" line and "---" separators.
 # @grill takes the same shape as @questions, numbered G, for grilling.
+# Status line and "To record:" name facts and questions by number only; the
+# model numbered them, so it doesn't need their text back.
 #
 # The user writes in the files:
 #   ANSWER Qn: <text>      after the question, in questions.md (Gn: grilling.md)
@@ -58,6 +61,7 @@
 #   Open:            questions not closed and not waiting on PM
 #   Waiting on PM:   questions logged in pm-questions.md
 #   Unconfirmed:     live facts with neither a tick nor a correction
+#   Next:            the numbers the next new fact, Q and G question take
 # A question is closed once a fact ends in (Qn) or (Gn), or it is logged in
 # out-of-scope.md. A fact is live until it is struck or out of scope.
 # pm-questions.md and out-of-scope.md live in .prep/, shared by the tickets
@@ -65,8 +69,10 @@
 #
 #   prep.sh --peek <task folder>/.prep/<ticket>
 # prints the status line and "To record:" without reading stdin, marking
-# comments seen, or writing anything. The editor extension uses it; a model
-# never should, since a comment it peeks at would print again.
+# comments seen, or writing anything. Its "To record:" lines also quote the
+# fact's text or the question's title, for a person reading them. The editor
+# extension uses it; a model never should, since a comment it peeks at would
+# print again.
 set -euo pipefail
 export LC_ALL=C
 
@@ -136,9 +142,13 @@ render() { # render <Q|G> <section> <first number>: plain questions on stdin -> 
     { sub(/\r$/, "") }
     /^[ \t]*$/ { next }
     index($0, "❓") || index($0, "➡️") || /^ANSWER / { die("write questions plain; prep.sh adds the formatting: " $0) }
-    /^[QG][0-9]+ / { die("leave out question numbers; prep.sh assigns them: " $0) }
-    $0 ~ ("^" p " ") { flushq(); id = p (num++); title = substr($0, 3); nb = 0; rec = ""; inrec = 0; next }
-    /^[QG] / { die("@" sec " takes " p " questions, got: " $0) }
+    $0 ~ ("^" p "[0-9]+ ") {
+      n = substr($0, 2); sub(/ .*/, "", n)
+      if (n != num "") die("questions must continue from " p num ", got " p n)
+      flushq(); id = p (num++); title = substr($0, length(id) + 2); nb = 0; rec = ""; inrec = 0; next
+    }
+    $0 ~ ("^" p " ") { die("number each question; the next is " p num ": " $0) }
+    /^[QG][0-9]* / { die("@" sec " takes " p " questions, got: " $0) }
     id == "" { die("text before the first question in @" sec ": " $0) }
     /^->/ {
       if (rec != "") die(id " has more than one -> line")
@@ -153,7 +163,8 @@ render() { # render <Q|G> <section> <first number>: plain questions on stdin -> 
 # Regexes used with [[ =~ ]] live in variables: bash mangles backslashes
 # inside bracket expressions written inline.
 box_re='^- \[[ xX]]'                          # a fact line that brings its own box
-new_fact_re='^- \[ ] \*\*F([0-9]+)\*\* .+'    # a fact line as prep.sh numbers it
+new_fact_re='^- \[ ] \*\*F([0-9]+)\*\* .+'    # a fact line as prep.sh boxes it
+plain_fact_re='^- F([0-9]+) (.+)'             # a fact line as the model writes it
 
 highest() { # highest <regex> <files...>: the largest number the regex matches, 0 if none
   local re=$1 n; shift
@@ -196,7 +207,7 @@ facts_scan() { # facts_scan <unconfirmed|record|comments>: read facts.md
   #   record       the "To record:" lines for corrections and unseen comments
   #   comments     numbers of the facts whose unseen comments "record" prints
   [[ -f $facts_file ]] || return 0
-  awk -v mode="$1" '
+  awk -v mode="$1" -v titles="$peek" '
     { sub(/\r$/, "") }
     /^- \[[ xX]] (~~)?\*\*F[0-9]+\*\* / {
       id = $0; sub(/^- \[[ xX]] (~~)?\*\*/, "", id); sub(/\*\*.*/, "", id)
@@ -239,7 +250,7 @@ facts_scan() { # facts_scan <unconfirmed|record|comments>: read facts.md
         # A correction is moot once its fact is struck or out of scope; a
         # comment still prints once.
         if (dead[id] && nkind[i] != "COMMENT") continue
-        if (mode == "record") print id " \"" text[id] "\" " nkind[i] ": " ntext[i]
+        if (mode == "record") print id (titles ? " \"" text[id] "\"" : "") " " nkind[i] ": " ntext[i]
         else if (nkind[i] == "COMMENT") print substr(id, 2)
       }
       if (mode == "record") for (i = 1; i <= nu; i++) print "? unparsed: " unparsed[i]
@@ -282,7 +293,11 @@ status_line() { # open questions, those waiting on PM, and unconfirmed facts
   if [[ ${#pm_parts[@]} -gt 0 ]]; then line+=". Waiting on PM: $(join_comma "${pm_parts[@]}")"; fi
   mapfile -t unconf < <(facts_scan unconfirmed | sort -n)
   if [[ ${#unconf[@]} -gt 0 ]]; then line+=". Unconfirmed: $(ranges F "${unconf[@]}")"; fi
-  echo "$line."
+  echo "$line. $(next_ids)"
+}
+
+next_ids() { # the numbers the next new fact and questions must take
+  echo "Next: F$(( $(highest '\*\*F[0-9]+\*\*' "$facts_file") + 1 )), Q$(( $(highest '^❓ \*\*Q[0-9]+\*\*' "$questions_file") + 1 )), G$(( $(highest '^❓ \*\*G[0-9]+\*\*' "$grill_file") + 1 ))."
 }
 
 pending() { # print "To record:", then mark the comments it printed as seen
@@ -300,9 +315,9 @@ pending() { # print "To record:", then mark the comments it printed as seen
       elif [[ $keep -eq 1 ]]; then
         out+="  $rest"$'\n'
       fi
-    done < <(awk -v p="$p" '
+    done < <(awk -v p="$p" -v titles="$peek" '
       function flush(  i) {
-        if (id != "") for (i = 1; i <= k; i++) print (i == 1 ? id "\037\"" title[id] "\" ANSWER: " : "\037") buf[i]
+        if (id != "") for (i = 1; i <= k; i++) print (i == 1 ? id "\037" (titles ? "\"" title[id] "\" " : "") "ANSWER: " : "\037") buf[i]
         id = ""; k = 0
       }
       { sub(/\r$/, "") }
@@ -355,7 +370,7 @@ if [[ $peek -eq 1 ]]; then
   exit 0
 fi
 if [[ -z $facts && -z $questions && -z $grill && -z ${pm//[[:space:]]/} && -z ${oos//[[:space:]]/} ]]; then
-  [[ -f $facts_file || -f $questions_file || -f $grill_file ]] || die "nothing for $ticket yet, and nothing to write"
+  [[ -f $facts_file || -f $questions_file || -f $grill_file ]] || die "nothing for $ticket yet, and nothing to write. A new ticket starts at F1, Q1, G1"
   status_line
   pending
   commit "#$ticket Comments seen."
@@ -368,21 +383,18 @@ if grep -qE '^### Batch' <<< "$facts$questions$grill"; then
 fi
 new_facts=() replaces=() new_q=() new_g=() oos_facts=() oos_qs=()
 
-# Number the new facts and questions.
+# Check the model's numbers, box the new facts and format the questions.
 if [[ -n $facts ]]; then
-  n=$(highest '\*\*F[0-9]+\*\*' "$facts_file") numbered=""
+  n=$(highest '\*\*F[0-9]+\*\*' "$facts_file") boxed=""
   while IFS= read -r line; do
     [[ -z $line ]] && continue
     [[ ! $line =~ $box_re ]] || die "leave out the checkbox; prep.sh adds it: $line"
-    [[ ! $line =~ ^-\ \*\*F[0-9]+\*\* ]] || die "leave out fact numbers; prep.sh assigns them: $line"
-    if [[ $line =~ ^-\ F([0-9]+)([^0-9]|$) ]] && (( BASH_REMATCH[1] > n )); then
-      die "leave out fact numbers; prep.sh assigns them: $line"
-    fi
-    [[ $line =~ ^-\ (.+) ]] || die "a fact line must start with '- ', got: $line"
+    [[ $line =~ $plain_fact_re ]] || die "a fact line must look like '- F$((n + 1)) <fact>', got: $line"
+    [[ ${BASH_REMATCH[1]} == "$((n + 1))" ]] || die "facts must continue from F$((n + 1)), got F${BASH_REMATCH[1]}"
     n=$((n + 1))
-    numbered+="- [ ] **F$n** ${BASH_REMATCH[1]}"$'\n'
+    boxed+="- [ ] **F$n** ${BASH_REMATCH[2]}"$'\n'
   done <<< "$facts"
-  facts=${numbered%$'\n'}
+  facts=${boxed%$'\n'}
 fi
 if [[ -n $questions ]]; then
   questions=$(render Q questions "$(( $(highest '^❓ \*\*Q[0-9]+\*\*' "$questions_file") + 1 ))" <<< "$questions")

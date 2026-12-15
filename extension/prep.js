@@ -149,7 +149,8 @@ function peek(dir) {
       }
       const lines = stdout.replace(/\r/g, '').split('\n');
       const at = lines.indexOf('To record:');
-      const status = lines[0] && at !== 0 ? lines[0] : '';
+      // "Next:" is for the model, which numbers new items; not for the status bar.
+      const status = (lines[0] && at !== 0 ? lines[0] : '').replace(/\s*Next: [^.]*\.$/, '');
       resolve({
         ok: true,
         status,

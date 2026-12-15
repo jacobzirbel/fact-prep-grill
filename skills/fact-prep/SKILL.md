@@ -26,7 +26,7 @@ If facts.md or questions.md exist, read them first. Never rewrite what's in them
 
 Write only with `prep.sh`, one call per message. Never change these files any other way.
 
-Write new facts and questions without numbers or boxes. The script numbers them and boxes the facts. Never tick a box. Write a number only to point at a fact or question that already exists: `(Q4)`, `(replaces F12)`, `@pm Q3`, `@oos F15`.
+Number new facts and questions yourself, going on from the `Next:` numbers in the last status line the script printed (`Next: F20, Q6, G1.`). A new ticket starts at F1 and Q1. The script refuses a batch that skips or repeats a number, and boxes the facts. Never write a box, and never tick one. To point at a fact or question that already exists, use its number: `(Q4)`, `(replaces F12)`, `@pm Q3`, `@oos F15`.
 
 Say the user's last reply was:
 
@@ -40,24 +40,24 @@ F15 out of scope
 bulk retry UI is out of scope too
 ```
 
-This call records that reply, adds one new finding, and asks three new questions:
+The last status line ended `Next: F20, Q6, G1.` This call records that reply, adds one new finding, and asks three new questions:
 
 ```
 bash ~/.claude/skills/fact-prep/prep.sh <task folder>/.prep/<ticket> <<'EOF'
 @facts
-- The retry cap resets on login. (Q2) (replaces F9)
-- Retries live in the client. (Q4)
-- Auth tokens expire after 1h. (src: config/auth.ts:40-45)
-- Retries are per-user. (replaces F12)
+- F20 The retry cap resets on login. (Q2) (replaces F9)
+- F21 Retries live in the client. (Q4)
+- F22 Auth tokens expire after 1h. (src: config/auth.ts:40-45)
+- F23 Retries are per-user. (replaces F12)
 @questions
-Q How should retries back off?
+Q6 How should retries back off?
 Fixed delay or exponential?
 -> Exponential
-Q Where should retry state live?
+Q7 Where should retry state live?
 A) Client memory: simple, but lost on reload
 B) Server table: survives reload, needs a migration
 -> B, because reload loss breaks the main flow.
-Q Should the UI show the retry count?
+Q8 Should the UI show the retry count?
 Users see a spinner either way.
 -> No
 @pm
@@ -69,11 +69,11 @@ Bulk retry UI
 EOF
 ```
 
-Include only the sections you need. Keep `'EOF'` quoted. If the script refuses, fix what it names and run it again. With `< /dev/null` it adds nothing: it prints the status line (open questions, questions waiting on PM, unconfirmed facts) and anything the user wrote in the files that isn't recorded yet.
+Include only the sections you need. Keep `'EOF'` quoted. If the script refuses, fix what it names and run it again. With `< /dev/null` it adds nothing: it prints the status line (open questions, questions waiting on PM, unconfirmed facts, the next numbers) and anything the user wrote in the files that isn't recorded yet.
 
 ### Facts
 
-One fact per line, starting with `- `. The user reviews every fact you write, and either ticks it or corrects it. Until then the status line lists it as `Unconfirmed:`.
+One fact per line, starting with `- F<n> `. The user reviews every fact you write, and either ticks it or corrects it. Until then the status line lists it as `Unconfirmed:`.
 
 - A finding from a lookup cites its lines: `(src: file:lines)`.
 - An answer ends in its question: `(Q6)`. Every answer cites its question, even when it also replaces a fact; grilling follows `(Q6)` back to the question.
@@ -87,19 +87,19 @@ Each fact is one line, specific, and could be proven wrong. If your reading of t
 
 Ask only about a fork with meaningfully different outcomes that neither context nor a lookup settles. Otherwise look it up, or write the obvious answer as a fact. When unsure, ask.
 
-Write each question plain, as in the example: a `Q <title>` line, then body lines, then one `-> <recommendation>` line. Start options with `A)`, `B)` when the user must weigh a trade-off. Every question has a recommendation, so "yes" is a full answer. The script adds the numbers and all the formatting.
+Write each question plain, as in the example: a `Q<n> <title>` line, then body lines, then one `-> <recommendation>` line. Start options with `A)`, `B)` when the user must weigh a trade-off. Every question has a recommendation, so "yes" is a full answer. The script adds all the formatting.
 
 ## Chat
 
-Your message is the line the script printed, such as `Batch 3: F20–F22, Q6–Q8 appended. Open: Q6–Q8. Unconfirmed: F20–F22.`, plus at most one sentence, and only if that sentence changes the user's next decision.
+Your message is the line the script printed, such as `Batch 3: F20–F23, Q6–Q8 appended. Open: Q6–Q8. Unconfirmed: F20–F23. Next: F24, Q9, G1.`, plus at most one sentence, and only if that sentence changes the user's next decision.
 
-The user answers in the files, in chat, or both. When they answered in the files, or just say "done", get the answers by running the script with `< /dev/null`. Don't ask them to paste answers, and don't read the files for them. Its `To record:` lists what they wrote that isn't recorded yet, with the number and title or text it points at:
+The user answers in the files, in chat, or both. When they answered in the files, or just say "done", get the answers by running the script with `< /dev/null`. Don't ask them to paste answers, and don't read the files for them. Its `To record:` lists what they wrote that isn't recorded yet, by number; you numbered these yourself, so the number is enough:
 
 ```
 To record:
-F12 "Retries are global." CORRECTION: per-user, not global
-F14 "Tokens expire after 1h." COMMENT: same for refresh tokens
-Q6 "Where should retry state live?" ANSWER: B, server table
+F12 CORRECTION: per-user, not global
+F14 COMMENT: same for refresh tokens
+Q6 ANSWER: B, server table
 ```
 
 Record everything under `To record:` in your next call, whether it came from `< /dev/null` or followed a write. A comment is printed only once. A line marked `(not in facts.md)` or `? unparsed:` is the user's, in a shape the script can't place: record it if its meaning is plain, otherwise ask. It keeps printing until the user fixes it in the file.
