@@ -2,10 +2,17 @@
 # Smoke test for prep.sh: runs one ticket through a throwaway git repo and
 # checks every line the script prints. Needs bash 4.3+ and GNU sed (Git Bash).
 #
-#   bash test/smoke.sh
+#   bash test/smoke.sh                                   # runs prep.sh
+#   bash test/smoke.sh node skills/fact-prep/prep.js     # runs any command
 set -euo pipefail
 
-prep="$(cd "$(dirname "$0")/.." && pwd)/skills/fact-prep/prep.sh"
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+if [[ $# -eq 0 ]]; then set -- "$BASH" "$repo/skills/fact-prep/prep.sh"; fi
+cmd=()
+for a in "$@"; do # paths are taken from where you ran this; the test runs elsewhere
+  if [[ -e $a ]]; then a="$(cd "$(dirname "$a")" && pwd)/$(basename "$a")"; fi
+  cmd+=("$a")
+done
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
@@ -22,7 +29,7 @@ check() { # check <label> <expected> <actual>
     printf 'FAIL %s\n--- expected\n%s\n--- actual\n%s\n---\n' "$1" "$2" "$3"
   fi
 }
-prep() { "$BASH" "$prep" .prep/T1; }
+prep() { "${cmd[@]}" .prep/T1; }
 
 # 1. First batch.
 out=$(prep <<'EOF'
@@ -41,7 +48,7 @@ sed -i 's/^- \[ \] \*\*F1\*\*/- [x] **F1**/' .prep/T1/facts.md
 sed -i 's/^ANSWER Q1:$/ANSWER Q1: yes, first/' .prep/T1/questions.md
 printf 'CORRECTION F2: it is the third fact\nCOMMENT F1: also true on Tuesdays\n' >> .prep/T1/facts.md
 before=$(cat .prep/T1/facts.md)
-out=$("$BASH" "$prep" --peek .prep/T1 <<< $'@facts\n- F3 Ignored by peek.')
+out=$("${cmd[@]}" --peek .prep/T1 <<< $'@facts\n- F3 Ignored by peek.')
 expected='Open: Q1. Next: F3, Q2, G1.
 To record:
 F2 CORRECTION: it is the third fact
@@ -49,7 +56,7 @@ F1 COMMENT: also true on Tuesdays
 Q1 ANSWER: yes, first'
 check "peek shows the comment" "$expected" "$out"
 check "peek ignores stdin and changes nothing" "$before" "$(cat .prep/T1/facts.md)"
-check "peek on a ticket with no files prints nothing" "" "$("$BASH" "$prep" --peek .prep/T9)"
+check "peek on a ticket with no files prints nothing" "" "$("${cmd[@]}" --peek .prep/T9)"
 out=$(prep < /dev/null)
 check "status matches peek exactly" "$expected" "$out"
 
