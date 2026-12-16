@@ -215,4 +215,34 @@ prep2 < /dev/null > /dev/null
 check "stale lock taken over, then released" "no lock" "$([[ -e .prep/.lock ]] && echo lock || echo 'no lock')"
 check "no temp files left" "" "$(find .prep -name '*.tmp')"
 
+# 13. Answers of pm and oos need no model: the script acts on them itself.
+prep3() { "${cmd[@]}" "$@" .prep/T3; }
+prep3 > /dev/null <<'EOF'
+@facts
+- F1 One.
+- F2 Two.
+@questions
+Q1 Who decides?
+-> Product
+Q2 Bulk retry?
+-> No
+Q3 Colour?
+-> none
+EOF
+sed -i 's/^ANSWER Q1:$/ANSWER Q1: pm question/' .prep/T3/questions.md
+before=$(cat .prep/pm-questions.md .prep/T3/*.md)
+out=$(prep3 --peek)
+check "peek shows pm without writing it" 'Q1 waiting on PM.
+Open: Q2–Q3. Waiting on PM: Q1. Unconfirmed: F1–F2. Next: F3, Q4, G1.' "$out"
+check "peek wrote nothing" "$before" "$(cat .prep/pm-questions.md .prep/T3/*.md)"
+check "status matches peek" "$out" "$(prep3 < /dev/null)"
+check "pm logged" '#T3 Q1 Who decides? [Product]' "$(grep '^#T3' .prep/pm-questions.md)"
+out=$(prep3 --reply <<< $'Q2 oos\nF2 oos\nQ1 Product, through the admin page')
+check "reply: oos and the PM's answer" 'Reply: corrections on F2; answers to Q2, Q1. Q2 out of scope. F2 out of scope.
+Open: Q3. Waiting on PM: Q1. Unconfirmed: F1. Next: F3, Q4, G1.
+To record:
+Q1 ANSWER: Product, through the admin page' "$out"
+check "oos logged" '#T3 Q2 Bulk retry?
+#T3 F2 Two.' "$(grep '^#T3' .prep/out-of-scope.md)"
+
 if [[ $fail -eq 0 ]]; then echo "all passed"; else exit 1; fi

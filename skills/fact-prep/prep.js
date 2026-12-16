@@ -85,6 +85,9 @@ const die = (msg) => { throw new Die(msg); };
 const NO_REC = 'No recommendation';
 /** An answer that accepts the recommendation, and means nothing without one. */
 const ACCEPT = /^(yes|y|ok|okay|sure|agreed?|sounds good)[.!]?$/i;
+/** Answers the script acts on itself, so the model never has to. */
+const PM_ANSWER = /^(pm|pm question)[.!]?$/i;
+const OOS_ANSWER = /^(oos|out of scope)[.!]?$/i;
 
 const FORMAT = `Answer in chat, one item per line:
   F5 ok               tick F5; also F1-F9 ok, or F1, F4 ok
@@ -364,7 +367,8 @@ function main(argv) {
     }
     for (const u of unparsed) record.push(`? unparsed: ${u}`);
     const live = new Set(order.filter((id) => !dead.get(id)));
-    return { unconfirmed, record, comments, all: new Set(order), live };
+    const corrections = notes.filter((n) => n.kind === 'CORRECTION' && live.has(n.id));
+    return { unconfirmed, record, comments, all: new Set(order), live, corrections };
   }
 
   const nextIds = () => `Next: F${highest(/\*\*F[0-9]+\*\*/g, factsFile) + 1}, `
@@ -441,22 +445,76 @@ function main(argv) {
     return rows;
   }
 
+  /** The filled answers of one question file: { id, n, text (one line, or ''), rows }. */
+  function answers(p) {
+    const out = [];
+    for (const [id, row] of answerBlocks(p)) {
+      if (id) out.push({ id, n: id.slice(p.length), text: row.replace(/^ANSWER: /, ''), rows: [row] });
+      else if (out.length) { const b = out[out.length - 1]; b.rows.push(row); b.text = ''; }
+    }
+    return out;
+  }
+
+  /** Marks a live fact "(out of scope)" and logs its text. */
+  function factOutOfScope(n) {
+    const prefix = new RegExp(`^- \\[[ xX]\\] \\*\\*F${n}\\*\\* `);
+    const text = factLine(n).split('\n').map((l) => l.replace(prefix, '')).join('\n').replace(/\n+$/, '');
+    rewrite(factsFile, (l) => (prefix.test(l) ? `${l} (out of scope)` : l));
+    append(oosFile, `#${ticket} F${n} ${text}\n`);
+    touched.add(factsFile);
+    touched.add(oosFile);
+  }
+
+  /** Logs a question's title in out-of-scope.md, which closes it. */
+  function questionOutOfScope(p, n) {
+    const title = questionLine(p, n).split('\n')
+      .map((l) => l.replace(/^❓ \*\*[QG][0-9]+\*\* - /, '').replace(/^\*\*([^*]+)\*\*[\s\S]*/, '$1'))
+      .join('\n').replace(/\n+$/, '');
+    append(oosFile, `#${ticket} ${p}${n} ${title}\n`);
+    touched.add(oosFile);
+  }
+
+  /**
+   * Acts on the answers that need no model: "pm" logs the question to
+   * pm-questions.md, "oos" closes it, and "CORRECTION Fn: out of scope" marks
+   * the fact. Returns what it did, as a sentence per item.
+   */
+  function applyKeywords() {
+    const done = [];
+    for (const p of ['Q', 'G']) {
+      for (const b of answers(p)) {
+        if (closed(p, b.n)) continue;
+        if (OOS_ANSWER.test(b.text)) {
+          questionOutOfScope(p, b.n);
+          done.push(`${b.id} out of scope.`);
+        } else if (PM_ANSWER.test(b.text) && !logged(pmFile, p, b.n)) {
+          const info = questionInfo(p, b.n);
+          append(pmFile, `#${ticket} ${b.id} ${info.title} [${info.rec}]\n`);
+          touched.add(pmFile);
+          done.push(`${b.id} waiting on PM.`);
+        }
+      }
+    }
+    for (const c of scanFacts().corrections) {
+      if (!OOS_ANSWER.test(c.text) || /\(out of scope\)$/.test(factLine(c.id.slice(1)))) continue;
+      factOutOfScope(c.id.slice(1));
+      done.push(`${c.id} out of scope.`);
+    }
+    return done.join(' ');
+  }
+
   /** Prints "To record:", then marks the comments it printed as seen. */
   function pending() {
     const scan = scanFacts();
     // Facts first: a correction can change what an answer rests on.
     const lines = [...scan.record];
-    let keep = false;
     for (const p of ['Q', 'G']) {
       if (!isFile(qfile(p))) continue;
-      for (const [id, rest] of answerBlocks(p)) {
-        if (id) {
-          const n = id.slice(p.length);
-          keep = !(closed(p, n) || logged(pmFile, p, n));
-          if (keep) lines.push(`${id} ${rest}`);
-        } else if (keep) {
-          lines.push(`  ${rest}`);
-        }
+      for (const b of answers(p)) {
+        if (closed(p, b.n)) continue;
+        // "pm" itself is recorded once logged; the PM's answer, written over it later, is not.
+        if (logged(pmFile, p, b.n) && PM_ANSWER.test(b.text)) continue;
+        lines.push(`${b.id} ${b.rows[0]}`, ...b.rows.slice(1).map((r) => `  ${r}`));
       }
     }
     if (lines.length) print(`To record:\n${lines.join('\n')}`);
@@ -495,7 +553,8 @@ function main(argv) {
     if (!ok) process.stderr.write('prep.js: written, but the git commit failed\n');
   }
 
-  const finish = () => { commitFiles(); process.stdout.write(out.join('')); };
+  // --peek does all a status call does, in memory, and writes none of it.
+  const finish = () => { if (!peek) commitFiles(); process.stdout.write(out.join('')); };
 
   // ── Reply ──────────────────────────────────────────────────────────────────
   // The user's chat reply, written into the files as if they had typed it
@@ -505,9 +564,11 @@ function main(argv) {
     if (!anyTicketFile()) die(`nothing for ${ticket} yet; a reply needs facts or questions to answer`);
     replyNote = applyReply(input);
   }
+  const keywordNote = applyKeywords();
 
   // ── Status only ────────────────────────────────────────────────────────────
   if (peek) {
+    if (keywordNote) print(keywordNote);
     const s = statusLine();
     if (s) print(s);
     pending();
@@ -515,13 +576,14 @@ function main(argv) {
   }
   if (!facts && !questions && !grill && blank(pm) && blank(oos)) {
     if (!anyTicketFile()) die(`nothing for ${ticket} yet, and nothing to write. A new ticket starts at F1, Q1, G1`);
-    if (replyNote) print(replyNote.split('\n')[0]);
+    const did = [replyNote.split('\n')[0], keywordNote].filter(Boolean).join(' ');
+    if (did) print(did);
     const s = statusLine();
     if (s) print(s);
     pending();
     if (replyNote.includes('\n')) print(replyNote.slice(replyNote.indexOf('\n') + 1));
     finish();
-    return commit(mode === 'reply' ? `#${ticket} ${replyNote.split('\n')[0]}` : `#${ticket} Comments seen.`);
+    return commit(`#${ticket} ${did || 'Comments seen.'}`);
   }
 
   /**
@@ -534,10 +596,11 @@ function main(argv) {
     const errors = [];
     const ticks = [];
     const notes = []; // [id, kind, text]
-    const answers = []; // [p, n, text]
+    const given = []; // [p, n, text]
     const other = [];
     const filled = new Set();
-    for (const p of ['Q', 'G']) for (const [id] of answerBlocks(p)) if (id) filled.add(id);
+    // An answer of "pm" may be replaced: that is the PM's answer arriving.
+    for (const p of ['Q', 'G']) for (const b of answers(p)) if (!PM_ANSWER.test(b.text)) filled.add(b.id);
     for (const raw of linesOf(text)) {
       const line = raw.trim();
       if (line === '') continue;
@@ -587,8 +650,8 @@ function main(argv) {
         if (!questionInfo(p, n)) errors.push(`${id} is not in ${path.basename(qfile(p))}: ${line}`);
         else if (closed(p, n)) errors.push(`${id} is already answered or out of scope: ${line}`);
         else if (filled.has(id)) errors.push(`${id} already has an answer in ${path.basename(qfile(p))}; change it there: ${line}`);
-        else if (answers.some((a) => a[0] + a[1] === id)) errors.push(`${id} is answered twice: ${line}`);
-        else answers.push([p, n, rest]);
+        else if (given.some((a) => a[0] + a[1] === id)) errors.push(`${id} is answered twice: ${line}`);
+        else given.push([p, n, rest]);
       }
     }
     if (errors.length) die(`nothing written; fix these and send the reply again:\n${errors.join('\n')}\n\n${FORMAT}`);
@@ -605,8 +668,8 @@ function main(argv) {
       lines.splice(end + 1, 0, `${kind} ${id}: ${note.replace(/\s+/g, ' ')}`);
       write(factsFile, lines.join('\n'));
     }
-    for (const [p, n, answer] of answers) {
-      const re = new RegExp(`^ANSWER ${p}${n}:[ \\t]*$`);
+    for (const [p, n, answer] of given) {
+      const re = new RegExp(`^ANSWER ${p}${n}:[ \\t]*((pm|pm question)[.!]?)?[ \\t]*$`, 'i');
       rewrite(qfile(p), (l) => (re.test(l) ? `ANSWER ${p}${n}: ${answer}` : l));
       touched.add(qfile(p));
     }
@@ -617,7 +680,7 @@ function main(argv) {
     const named = (kind) => notes.filter((x) => x[1] === kind).map((x) => x[0]);
     if (named('CORRECTION').length) parts.push(`corrections on ${named('CORRECTION').join(', ')}`);
     if (named('COMMENT').length) parts.push(`comments on ${named('COMMENT').join(', ')}`);
-    if (answers.length) parts.push(`answers to ${answers.map((a) => a[0] + a[1]).join(', ')}`);
+    if (given.length) parts.push(`answers to ${given.map((a) => a[0] + a[1]).join(', ')}`);
     let note = `Reply: ${parts.length ? parts.join('; ') : 'nothing to write'}.`;
     if (other.length) note += `\nNot items, for you to handle:\n${other.join('\n')}`;
     return note;
@@ -772,18 +835,9 @@ function main(argv) {
     if (blank(line)) continue;
     let m;
     if ((m = /^F([0-9]+)$/.exec(line))) {
-      const n = m[1];
-      const prefix = new RegExp(`^- \\[[ xX]\\] \\*\\*F${n}\\*\\* `);
-      const text = factLine(n).split('\n').map((l) => l.replace(prefix, '')).join('\n').replace(/\n+$/, '');
-      rewrite(factsFile, (l) => (prefix.test(l) ? `${l} (out of scope)` : l));
-      append(oosFile, `#${ticket} F${n} ${text}\n`);
-      touched.add(factsFile);
+      factOutOfScope(m[1]);
     } else if ((m = /^([QG])([0-9]+)$/.exec(line))) {
-      const [, p, n] = m;
-      const title = questionLine(p, n).split('\n')
-        .map((l) => l.replace(/^❓ \*\*[QG][0-9]+\*\* - /, '').replace(/^\*\*([^*]+)\*\*[\s\S]*/, '$1'))
-        .join('\n').replace(/\n+$/, '');
-      append(oosFile, `#${ticket} ${p}${n} ${title}\n`);
+      questionOutOfScope(m[1], m[2]);
     } else {
       append(oosFile, `#${ticket} ${line}\n`);
       oosText = true;
@@ -801,6 +855,7 @@ function main(argv) {
   for (const x of oosQs) summary += ` ${x} out of scope.`;
   for (const { id } of pmLines) summary += ` ${id} waiting on PM.`;
   if (oosText) summary += ' out-of-scope.md appended.';
+  if (keywordNote) summary = ` ${keywordNote}${summary}`;
   summary = summary.replace(/^ /, '');
   const written = summary;
   const status = statusLine();
