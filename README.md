@@ -120,3 +120,32 @@ Then tell the model you answered in the files. `prep.js` lists what isn't record
 A question can come with no recommendation (`➡️ No recommendation`) when the model has too
 little to go on, the options are equally good, or the answer is your preference. "yes" means
 nothing there; give the answer itself.
+
+## Prompt cache and grill sessions
+
+Every turn re-sends the whole conversation. Claude Code caches that prefix, and a cached read
+costs a small fraction of base input. The cache lives for one TTL after the last request.
+
+**Which TTL you get.** On a Claude subscription within plan usage, the main conversation gets 1
+hour. On an API key, usage credits past your plan's limit, or a cloud provider, it gets 5
+minutes. Plans billed at API rates are probably on 5 minutes; check yours:
+
+    claude -p "hello" --output-format json
+
+Under `usage.cache_creation`, non-zero `ephemeral_5m_input_tokens` means 5-minute writes and
+`ephemeral_1h_input_tokens` means 1-hour. `/usage` shows the session's hit ratio, and the clock
+icon in the VS Code chat's prompt box counts down the time the cache has left.
+
+**Why it matters here.** A grill pause while you read code often outlasts 5 minutes. The first
+reply after it re-writes the whole prefix at write price.
+
+- **Batch your answers.** Send one reply after a pause, not several: one miss instead of
+  several. (`prep.js --reply` records the batch; it doesn't change the cache cost.)
+- **Consider `promptCacheTtl: "1h"`** in settings (Claude Code v2.1.242+) if pauses of 5–60
+  minutes are common. 1-hour writes cost 2x base input against 1.25x for 5-minute ones, so it
+  loses money on sessions that never go idle. Compare the hit ratio before and after.
+- **Restart after a long gap.** If the pause outlasted the TTL and the context is large, a fresh
+  Opus session from `grilling.md` plus the fact files can cost less than continuing.
+- **Switch models only between stages.** A mid-session switch, including a skill whose
+  frontmatter sets `model:`, re-reads the whole history uncached. Sub-agents are fine: they
+  get their own small context.
