@@ -33,11 +33,11 @@ check() { # check <repo file> <installed file>
   fi
 }
 check "$repo/skills/fact-prep/SKILL.md" "$skills/fact-prep/SKILL.md"
-check "$repo/skills/fact-prep/prep.sh"  "$skills/fact-prep/prep.sh"
+check "$repo/skills/fact-prep/prep.js"  "$skills/fact-prep/prep.js"
 check "$repo/skills/grilling/SKILL.md"  "$skills/grilling/SKILL.md"
 if [[ $drift -eq 1 ]]; then
   echo
   echo "The installed skills don't match this repo. Copy skills/fact-prep/ and"
   echo "skills/grilling/ into $skills the way you manage skills. A file that"
-  echo "differs only in line endings still counts: prep.sh must stay LF."
+  echo "differs only in line endings still counts: prep.js must stay LF."
 fi

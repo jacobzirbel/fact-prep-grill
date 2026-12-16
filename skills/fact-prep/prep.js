@@ -147,7 +147,7 @@ const numeric = (a, b) => a - b;
 function main(argv) {
   let peek = false;
   if (argv[0] === '--peek') { peek = true; argv = argv.slice(1); }
-  if (argv.length !== 1) die('usage: prep.sh [--peek] <task folder>/.prep/<ticket> < batch');
+  if (argv.length !== 1) die('usage: prep.js [--peek] <task folder>/.prep/<ticket> < batch');
   const arg = argv[0];
   const given = arg.endsWith('/') ? arg.slice(0, -1) : arg;
   const ticket = path.basename(given);
@@ -380,7 +380,7 @@ function main(argv) {
     const add = git('add', '--', ...files);
     const ok = !add.error && add.status === 0
       && ((c) => !c.error && c.status === 0)(git('commit', '-q', '-m', message, '--', ...files));
-    if (!ok) process.stderr.write('prep.sh: written, but the git commit failed\n');
+    if (!ok) process.stderr.write('prep.js: written, but the git commit failed\n');
   }
 
   const finish = () => process.stdout.write(out.join(''));
@@ -403,7 +403,7 @@ function main(argv) {
 
   // ── Check ──────────────────────────────────────────────────────────────────
   if ((facts + questions + grill).split('\n').some((l) => /^### Batch/.test(l))) {
-    die("leave out '### Batch' headers; prep.sh writes them");
+    die("leave out '### Batch' headers; prep.js writes them");
   }
   const newFacts = [];
   const replaces = [];
@@ -418,7 +418,7 @@ function main(argv) {
     const boxed = [];
     for (const line of facts.split('\n')) {
       if (line === '') continue;
-      if (/^- \[[ xX]\]/.test(line)) die(`leave out the checkbox; prep.sh adds it: ${line}`);
+      if (/^- \[[ xX]\]/.test(line)) die(`leave out the checkbox; prep.js adds it: ${line}`);
       const m = /^- F([0-9]+) ([\s\S]+)/.exec(line);
       if (!m) die(`a fact line must look like '- F${n + 1} <fact>', got: ${line}`);
       if (m[1] !== String(n + 1)) die(`facts must continue from F${n + 1}, got F${m[1]}`);
@@ -621,7 +621,7 @@ function render(p, secName, num, input) {
     const line = raw.replace(/\r$/, '');
     if (/^[ \t]*$/.test(line)) continue;
     if (line.includes('❓') || line.includes('➡️') || /^ANSWER /.test(line)) {
-      die(`write questions plain; prep.sh adds the formatting: ${line}`);
+      die(`write questions plain; prep.js adds the formatting: ${line}`);
     }
     const h = headRe.exec(line);
     if (h) {
@@ -654,6 +654,6 @@ try {
   main(process.argv.slice(2));
 } catch (e) {
   if (!(e instanceof Die)) throw e;
-  process.stderr.write(`prep.sh: ${e.message}\n`);
+  process.stderr.write(`prep.js: ${e.message}\n`);
   process.exitCode = 1;
 }

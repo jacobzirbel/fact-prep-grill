@@ -24,7 +24,7 @@ If facts.md or questions.md exist, read them first. Never rewrite what's in them
 
 ## Writing
 
-Write only with `prep.sh`, one call per message. Never change these files any other way.
+Write only with `prep.js`, one call per message. Never change these files any other way.
 
 Number new facts and questions yourself, going on from the `Next:` numbers in the last status line the script printed (`Next: F20, Q6, G1.`). A new ticket starts at F1 and Q1. The script refuses a batch that skips or repeats a number, and boxes the facts. Never write a box, and never tick one. To point at a fact or question that already exists, use its number: `(Q4)`, `(replaces F12)`, `@pm Q3`, `@oos F15`.
 
@@ -43,7 +43,7 @@ bulk retry UI is out of scope too
 The last status line ended `Next: F20, Q6, G1.` This call records that reply, adds one new finding, and asks three new questions:
 
 ```
-bash ~/.claude/skills/fact-prep/prep.sh <task folder>/.prep/<ticket> <<'EOF'
+node ~/.claude/skills/fact-prep/prep.js <task folder>/.prep/<ticket> <<'EOF'
 @facts
 - F20 The retry cap resets on login. (Q2) (replaces F9)
 - F21 Retries live in the client. (Q4)

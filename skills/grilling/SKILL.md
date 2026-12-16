@@ -41,7 +41,7 @@ F15 out of scope
 The last status line ended `Next: F30, Q9, G3.` This call records that reply and asks the next round:
 
 ```
-bash ~/.claude/skills/fact-prep/prep.sh <task folder>/.prep/<ticket> <<'EOF'
+node ~/.claude/skills/fact-prep/prep.js <task folder>/.prep/<ticket> <<'EOF'
 @facts
 - F30 Retry state lives in a server table. (G2)
 - F31 Retries are capped at 5. (replaces F23)

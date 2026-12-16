@@ -15,7 +15,7 @@ Prev/Next walk the latest batch plus anything still pending from earlier batches
 on the first pending item and moves to the next one after each confirm, correction or answer.
 
 Under the card, `To record` shows what the model hasn't recorded yet. The status bar shows the
-ticket's status line. Both come from `prep.sh --peek`, which changes nothing.
+ticket's status line. Both come from `prep.js --peek`, which changes nothing.
 
-Settings: `factPrep.bashPath` (bash 4.3+; Git Bash on Windows by default) and
-`factPrep.scriptPath` (default `~/.claude/skills/fact-prep/prep.sh`).
+Settings: `factPrep.nodePath` (Node 18+; empty runs prep.js with VS Code's own runtime, so no
+Node install is needed) and `factPrep.scriptPath` (default `~/.claude/skills/fact-prep/prep.js`).

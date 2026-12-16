@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Smoke test for prep.sh: runs one ticket through a throwaway git repo and
-# checks every line the script prints. Needs bash 4.3+ and GNU sed (Git Bash).
+# Smoke test for prep.js: runs one ticket through a throwaway git repo and
+# checks every line the script prints. The test needs bash and GNU sed (Git
+# Bash works); prep.js itself needs only Node 18+.
 #
-#   bash test/smoke.sh                                   # runs prep.sh
-#   bash test/smoke.sh node skills/fact-prep/prep.js     # runs any command
+#   bash test/smoke.sh                                   # runs prep.js
+#   bash test/smoke.sh node path/to/prep.js              # runs any command
 set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
-if [[ $# -eq 0 ]]; then set -- "$BASH" "$repo/skills/fact-prep/prep.sh"; fi
+if [[ $# -eq 0 ]]; then set -- node "$repo/skills/fact-prep/prep.js"; fi
 cmd=()
 for a in "$@"; do # paths are taken from where you ran this; the test runs elsewhere
   if [[ -e $a ]]; then a="$(cd "$(dirname "$a")" && pwd)/$(basename "$a")"; fi
@@ -93,7 +94,7 @@ if out=$(prep 2>&1 <<'EOF'
 - [ ] Boxed fact.
 EOF
 ); then out="(accepted)"; fi
-check "refuses a box" "prep.sh: leave out the checkbox; prep.sh adds it: - [ ] Boxed fact." "$out"
+check "refuses a box" "prep.js: leave out the checkbox; prep.js adds it: - [ ] Boxed fact." "$out"
 
 # 6b. The script refuses missing or wrong numbers, and says which is next.
 refused() { # refused <label> <expected error> <batch>
@@ -101,15 +102,15 @@ refused() { # refused <label> <expected error> <batch>
   if out=$(prep 2>&1 <<< "$3"); then out="(accepted)"; fi
   check "$1" "$2" "$out"
 }
-refused "refuses an unnumbered fact" "prep.sh: a fact line must look like '- F5 <fact>', got: - No number." \
+refused "refuses an unnumbered fact" "prep.js: a fact line must look like '- F5 <fact>', got: - No number." \
   $'@facts\n- No number.'
-refused "refuses a skipped fact number" "prep.sh: facts must continue from F5, got F7" \
+refused "refuses a skipped fact number" "prep.js: facts must continue from F5, got F7" \
   $'@facts\n- F7 Skipped ahead.'
-refused "refuses a repeated fact number" "prep.sh: facts must continue from F6, got F5" \
+refused "refuses a repeated fact number" "prep.js: facts must continue from F6, got F5" \
   $'@facts\n- F5 Fine.\n- F5 Repeated.'
-refused "refuses an unnumbered question" "prep.sh: number each question; the next is Q2: Q No number?" \
+refused "refuses an unnumbered question" "prep.js: number each question; the next is Q2: Q No number?" \
   $'@questions\nQ No number?\n-> Yes'
-refused "refuses a skipped question number" "prep.sh: questions must continue from G2, got G3" \
+refused "refuses a skipped question number" "prep.js: questions must continue from G2, got G3" \
   $'@grill\nG3 Skipped?\n-> Yes'
 
 # 7. The files.

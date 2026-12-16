@@ -1,7 +1,7 @@
 // @ts-check
 // Reading and writing one ticket's .prep files.
 //
-// Which items are open comes from `prep.sh --peek`, never from this file: the
+// Which items are open comes from `prep.js --peek`, never from this file: the
 // script is the one place that decides what is open, unconfirmed or still to
 // record. This file only parses the files to show an item, and makes the
 // user's edits: tick a box, fill an ANSWER line, add a CORRECTION or COMMENT.
@@ -30,7 +30,7 @@ function ticketOf(file) {
   return path.basename(path.dirname(dir)) === '.prep' ? dir : null;
 }
 
-/** Text of a file on disk: what prep.sh --peek sees too. */
+/** Text of a file on disk: what prep.js --peek sees too. */
 function readLines(file) {
   return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split(/\r?\n/) : [];
 }
@@ -110,20 +110,22 @@ function parseQuestions(lines, file) {
   return qs;
 }
 
-// ── prep.sh --peek ───────────────────────────────────────────────────────────
-
-/** Forward slashes: Git Bash takes C:/Users/... but not every backslash path. */
-const slash = (p) => p.replace(/\\/g, '/');
+// ── prep.js --peek ───────────────────────────────────────────────────────────
 
 function scriptPath() {
-  const p = vscode.workspace.getConfiguration('factPrep').get('scriptPath') || '~/.claude/skills/fact-prep/prep.sh';
+  const p = vscode.workspace.getConfiguration('factPrep').get('scriptPath') || '~/.claude/skills/fact-prep/prep.js';
   return String(p).replace(/^~(?=$|[\\/])/, os.homedir());
 }
 
-function bashPath() {
-  const p = vscode.workspace.getConfiguration('factPrep').get('bashPath');
-  if (p) return String(p);
-  return process.platform === 'win32' ? 'C:\\Program Files\\Git\\bin\\bash.exe' : 'bash';
+/**
+ * How to run prep.js: the node in factPrep.nodePath, or else VS Code's own
+ * runtime, which runs plain Node scripts when ELECTRON_RUN_AS_NODE is set.
+ * The second needs no Node install and no PATH.
+ */
+function nodeCommand() {
+  const p = vscode.workspace.getConfiguration('factPrep').get('nodePath');
+  if (p) return { file: String(p), env: process.env };
+  return { file: process.execPath, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } };
 }
 
 /** IDs named after "<label>: " in the status line, ranges expanded: Q1–Q3 → Q1, Q2, Q3. */
@@ -142,7 +144,8 @@ function idsAfter(status, label) {
 /** @returns {Promise<PeekOk | PeekFail>} */
 function peek(dir) {
   return new Promise((resolve) => {
-    cp.execFile(bashPath(), [slash(scriptPath()), '--peek', slash(dir)], { timeout: 20000 }, (err, stdout, stderr) => {
+    const node = nodeCommand();
+    cp.execFile(node.file, [scriptPath(), '--peek', dir], { timeout: 20000, env: node.env }, (err, stdout, stderr) => {
       if (err) {
         resolve({ ok: false, error: (stderr || err.message).trim() });
         return;
@@ -181,7 +184,7 @@ async function load(dir) {
 // ── Edits ────────────────────────────────────────────────────────────────────
 // Every edit reads the file from disk, changes it, and writes it straight back,
 // keeping its line endings. Going through VS Code's document and save() fails
-// when VS Code holds a copy older than what prep.sh last wrote. An editor tab
+// when VS Code holds a copy older than what prep.js last wrote. An editor tab
 // showing the file reloads by itself. One with unsaved edits is refused, so
 // the write never lands on top of the user's typing.
 
@@ -204,7 +207,7 @@ function factLine(lines, id) {
   return i;
 }
 
-/** Collapses a text box's value to one line: prep.sh reads these one line each. */
+/** Collapses a text box's value to one line: prep.js reads these one line each. */
 const oneLine = (s) => s.replace(/\s+/g, ' ').trim();
 
 /** Sets the fact's box: ticked or not. */
@@ -230,7 +233,7 @@ function addNote(dir, kind, id, text) {
 /** Rewrites the question's "ANSWER Qn:" block with the given text. */
 function answer(q, text) {
   // A later line that looks like a separator, header, question or answer would
-  // end the block early for prep.sh; a leading space keeps it plain text.
+  // end the block early for prep.js; a leading space keeps it plain text.
   const lines = text.split(/\r?\n/).map((l) => l.trimEnd()).filter((l) => l.trim())
     .map((l, i) => (i > 0 && /^(---\s*$|### |❓ |ANSWER [QG]\d+:)/.test(l) ? ' ' + l : l));
   edit(q.file, (file) => {

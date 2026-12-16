@@ -29,15 +29,15 @@
     "configuration": {
       "title": "Fact Prep",
       "properties": {
-        "factPrep.bashPath": {
+        "factPrep.nodePath": {
           "type": "string",
           "default": "",
-          "description": "bash 4.3+ used to run prep.sh. Empty: Git Bash (C:\\Program Files\\Git\\bin\\bash.exe) on Windows, bash elsewhere."
+          "description": "Node 18+ used to run prep.js. Empty: VS Code's own runtime, so no Node install is needed."
         },
         "factPrep.scriptPath": {
           "type": "string",
-          "default": "~/.claude/skills/fact-prep/prep.sh",
-          "description": "Path to prep.sh. A leading ~ is your home folder."
+          "default": "~/.claude/skills/fact-prep/prep.js",
+          "description": "Path to prep.js. A leading ~ is your home folder."
         }
       }
     }

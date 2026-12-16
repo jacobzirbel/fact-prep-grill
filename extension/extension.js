@@ -1,7 +1,7 @@
 // @ts-check
 // Prep: Review ticket. One panel, one item on screen at a time: a Facts tab
 // and a Questions tab, each walking the latest batch plus anything still
-// pending. The status bar shows the ticket's status line from `prep.sh --peek`.
+// pending. The status bar shows the ticket's status line from `prep.js --peek`.
 const vscode = require('vscode');
 const path = require('path');
 const crypto = require('crypto');
@@ -35,7 +35,7 @@ function activate(context) {
 
   context.subscriptions.push(vscode.commands.registerCommand('factPrep.review', review));
 
-  // prep.sh appends and commits while the panel is open; follow it.
+  // prep.js appends and commits while the panel is open; follow it.
   let timer;
   const watcher = vscode.workspace.createFileSystemWatcher('**/.prep/**');
   const changed = () => { clearTimeout(timer); timer = setTimeout(refresh, 250); };
@@ -87,7 +87,7 @@ async function refresh() {
     bar.text = `$(checklist) ${path.basename(d)}: ${t.peek.status || 'nothing yet'}`;
     bar.tooltip = 'Prep: Review ticket';
   } else {
-    bar.text = `$(warning) ${path.basename(d)}: prep.sh failed`;
+    bar.text = `$(warning) ${path.basename(d)}: prep.js failed`;
     bar.tooltip = t.peek.error;
   }
   bar.show();
@@ -197,7 +197,7 @@ async function onMessage(msg) {
     render();
     return;
   }
-  // The write is a quick synchronous file edit; prep.sh --peek is what's slow,
+  // The write is a quick synchronous file edit; prep.js --peek is what's slow,
   // so it runs afterwards in the background. The panel moves on as soon as
   // the write succeeds, from its own copy of the change. If the write fails,
   // it stays put and says why.
@@ -252,7 +252,7 @@ const oneLine = (s) => s.replace(/\s+/g, ' ').trim();
 
 /**
  * Makes the same change to the panel's copy of the ticket that write() made
- * to the file, so the panel can move on before prep.sh --peek reports back.
+ * to the file, so the panel can move on before prep.js --peek reports back.
  */
 function applyLocally(msg) {
   if (!ticket) return;
@@ -292,7 +292,7 @@ function applyLocally(msg) {
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/`([^`]+)`/g, '<code>$1</code>');
 
-/** Just enough markdown for prep.sh's questions: paragraphs, "- " lists, bold, code. */
+/** Just enough markdown for prep.js's questions: paragraphs, "- " lists, bold, code. */
 function md(lines) {
   let html = '';
   let list = false;
@@ -403,8 +403,8 @@ function render() {
   const factsLeft = p.ok ? p.unconfirmed.length : 0;
   const questionsLeft = [...ticket.questions.values()].filter(questionPending).length;
   if (!p.ok) {
-    main = `<div class="error"><strong>prep.sh --peek failed.</strong><pre>${esc(p.error)}</pre>
-      Check the <code>factPrep.bashPath</code> and <code>factPrep.scriptPath</code> settings.</div>`;
+    main = `<div class="error"><strong>prep.js --peek failed.</strong><pre>${esc(p.error)}</pre>
+      Check the <code>factPrep.nodePath</code> and <code>factPrep.scriptPath</code> settings.</div>`;
   } else if (tab === 'facts') {
     const i = place('facts');
     main = facts.length ? factCard(facts[i], i, facts.length, factsLeft) : '<p class="empty">No facts in the latest batch.</p>';
@@ -424,7 +424,7 @@ function render() {
     main,
     record,
   };
-  // Replacing the page throws away focus and the caret, and prep.sh --peek
+  // Replacing the page throws away focus and the caret, and prep.js --peek
   // reports back while you type. So the page is written once, and after that
   // only the regions that changed are sent to it.
   if (shown) {
