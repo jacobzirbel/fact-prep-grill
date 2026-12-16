@@ -35,6 +35,16 @@ check() { # check <repo file> <installed file>
 check "$repo/skills/fact-prep/SKILL.md" "$skills/fact-prep/SKILL.md"
 check "$repo/skills/fact-prep/prep.js"  "$skills/fact-prep/prep.js"
 check "$repo/skills/grilling/SKILL.md"  "$skills/grilling/SKILL.md"
+# Left over from the bash version, which prep.js replaced.
+if [[ -e $skills/fact-prep/prep.sh ]]; then
+  echo "stale    $skills/fact-prep/prep.sh (replaced by prep.js; delete it)"; drift=1
+fi
+settings=${CLAUDE_SETTINGS:-$HOME/.claude/settings.json}
+if [[ -f $settings ]] && grep -q 'fact-prep/prep\.sh' "$settings"; then
+  echo "stale    $settings allows prep.sh; allow this instead:"
+  echo '         "Bash(node ~/.claude/skills/fact-prep/prep.js:*)"'
+  drift=1
+fi
 if [[ $drift -eq 1 ]]; then
   echo
   echo "The installed skills don't match this repo. Copy skills/fact-prep/ and"
