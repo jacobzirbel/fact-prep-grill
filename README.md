@@ -6,9 +6,6 @@ expensive model grills you on the gaps in a fresh session.
 - `skills/fact-prep/` — the fact-prep skill (run it on Haiku) and `prep.js`, the only write path
   for both skills
 - `skills/grilling/` — grilling (run it on Opus). Starts from `facts.md` when fact-prep built one
-- `skills/to-spec/` — a fork of Matt Pocock's `to-spec`, run at the end of the grill session. It
-  writes the spec from the facts and `grilling.md` instead of exploring the repo, and keeps only
-  user stories that encode a decision, constraint or edge case
 - `test/smoke.sh` — runs `prep.js` through one ticket and checks every line it prints
 - `extension/` — VS Code editor for the files: one fact or question on screen at a time
 - `deploy.sh` — packages and installs the extension, then checks the installed skills match
@@ -40,29 +37,23 @@ PM-UNCLEAR T4/Q2 (Dana, teams, 2026-12-16): "Which limit?"
 
 Any other line is left alone.
 
-## Git commits
+## What it does to your git repo
 
-`prep.js` leaves git alone unless you turn commits on. To do that everywhere, set `PREP_COMMIT` in
-`~/.claude/settings.json`:
-
-```json
-{ "env": { "PREP_COMMIT": "1" } }
-```
-
-Then, if the task folder is inside a git repo, it commits after every call that changes a file. It
-commits only the `.prep/` files that call wrote, never anything else you have changed or staged.
-Every message starts `prep: `, for example `prep: #T1 Batch 2: F3–F4, G1 appended.`, so the
-commits are easy to find, squash or drop.
+**If the task folder is inside a git repo, `prep.js` commits after every call that changes a
+file.** It commits only the `.prep/` files that call wrote, never anything else you have
+changed or staged. Every message starts `prep: `, for example
+`prep: #T1 Batch 2: F3–F4, G1 appended.`, so the commits are easy to find, squash or drop.
 
 Those commits are the history of a ticket: `git log -p .prep/` shows what changed in each round,
 and `git checkout` undoes a bad one.
 
-To leave one task folder out, create an empty file `.prep/no-commit` in it.
+To turn them off, create an empty file `.prep/no-commit` in the task folder. `prep.js` then
+writes the files and leaves git alone.
 
 ## Installing the skills
 
-This repo doesn't place the skills. Copy `skills/fact-prep/`, `skills/grilling/` and
-`skills/to-spec/` into your skills folder however you manage skills. Two things the skills assume:
+This repo doesn't place the skills. Copy `skills/fact-prep/` and `skills/grilling/` into your
+skills folder however you manage skills. Two things the skills assume:
 
 - **`prep.js` sits at `~/.claude/skills/fact-prep/prep.js`.** Both skills call it at that path.
   If you put it elsewhere, change the path in both `SKILL.md` files.
@@ -126,27 +117,3 @@ Then tell the model you answered in the files. `prep.js` lists what isn't record
 A question can come with no recommendation (`➡️ No recommendation`) when the model has too
 little to go on, the options are equally good, or the answer is your preference. "yes" means
 nothing there; give the answer itself.
-
-## Prompt cache and grill sessions
-
-Every turn re-sends the whole conversation. Claude Code caches that prefix, and a cached read
-costs a small fraction of base input. The cache lives for one TTL after the last request.
-
-**Which TTL you get.** On a Claude subscription within plan usage, the main conversation gets 1
-hour. On an API key, usage credits past your plan's limit, or a cloud provider, it gets 5
-minutes.
-
-**Why it matters here.** A grill pause while you read code often outlasts 5 minutes. The first
-reply after it re-writes the whole prefix at write price.
-
-- **Batch your answers.** Send one reply after a pause, not several: one miss instead of
-  several. (`prep.js --reply` records the batch; it doesn't change the cache cost.)
-- **Consider `promptCacheTtl: "1h"`** in settings (Claude Code v2.1.242+) if pauses of 5–60
-  minutes are common. 1-hour writes cost 2x base input against 1.25x for 5-minute ones, so it
-  loses money on sessions that never go idle. Compare the hit ratio in
-  `/usage` before and after.
-- **Restart after a long gap.** If the pause outlasted the TTL and the context is large, a fresh
-  Opus session from `grilling.md` plus the fact files can cost less than continuing.
-- **Switch models only between stages.** A mid-session switch, including a skill whose
-  frontmatter sets `model:`, re-reads the whole history uncached. Sub-agents are fine: they
-  get their own small context.
