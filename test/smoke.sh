@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Smoke test for prep.js: runs one ticket through a throwaway git repo and
-# checks every line the script prints. The test needs bash and GNU sed (Git
-# Bash works); prep.js itself needs only Node 18+.
+# checks every line the script prints. The test needs bash (macOS's
+# own and Git Bash work); prep.js itself needs only Node 18+.
 #
 #   bash test/smoke.sh                                   # runs prep.js
 #   bash test/smoke.sh node path/to/prep.js              # runs any command
@@ -16,7 +16,7 @@ for a in "$@"; do # paths are taken from where you ran this; the test runs elsew
 done
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-cd "$tmp"
+cd -P "$tmp" # the real path, as node reports it
 git init -q
 git config user.name smoke
 git config user.email smoke@example.invalid
@@ -30,6 +30,8 @@ check() { # check <label> <expected> <actual>
     printf 'FAIL %s\n--- expected\n%s\n--- actual\n%s\n---\n' "$1" "$2" "$3"
   fi
 }
+# sed -i, whose syntax differs between GNU and macOS.
+sub() { sed "$1" "$2" > "$tmp/sub.out" && cat "$tmp/sub.out" > "$2"; }
 prep() { "${cmd[@]}" .prep/T1; }
 
 # 1. First batch.
@@ -45,8 +47,8 @@ EOF
 check "batch 1" "Batch 1: F1–F2, Q1 appended. Open: Q1. Unconfirmed: F1–F2. Next: F3, Q2, G1." "$out"
 
 # 2. The user ticks F1, answers Q1, corrects F2, comments on F1.
-sed -i 's/^- \[ \] \*\*F1\*\*/- [x] **F1**/' .prep/T1/facts.md
-sed -i 's/^ANSWER Q1:$/ANSWER Q1: yes, first/' .prep/T1/questions.md
+sub 's/^- \[ \] \*\*F1\*\*/- [x] **F1**/' .prep/T1/facts.md
+sub 's/^ANSWER Q1:$/ANSWER Q1: yes, first/' .prep/T1/questions.md
 printf 'CORRECTION F2: it is the third fact\nCOMMENT F1: also true on Tuesdays\n' >> .prep/T1/facts.md
 before=$(cat .prep/T1/facts.md)
 out=$("${cmd[@]}" --peek .prep/T1 <<< $'@facts\n- F3 Ignored by peek.')
@@ -136,7 +138,7 @@ prep: #T1 Batch 1: F1–F2, Q1 appended.' "$(git log --format=%s)"
 
 # 8. A capital [X] tick counts, a list-prefixed correction is flagged, and a
 #    comment on a struck fact still prints once.
-sed -i 's/^- \[ \] \*\*F4\*\*/- [X] **F4**/' .prep/T1/facts.md
+sub 's/^- \[ \] \*\*F4\*\*/- [X] **F4**/' .prep/T1/facts.md
 printf -- '- CORRECTION F4: list-prefixed\nCOMMENT F2: on a struck fact\n' >> .prep/T1/facts.md
 out=$(prep < /dev/null)
 check "[X], unparsed, struck comment" 'Open: G1. Next: F5, Q2, G2.
@@ -213,7 +215,7 @@ rm .prep/no-commit
 echo 1 > .prep/.lock
 if out=$(PREP_LOCK_WAIT_MS=200 prep2 2>&1 < /dev/null); then out="(accepted)"; fi
 check "live lock" "prep.js: another write to $PWD/.prep is still running ($PWD/.prep/.lock); try again" "$out"
-touch -d '1 minute ago' .prep/.lock
+touch -t 202001010000 .prep/.lock
 prep2 < /dev/null > /dev/null
 check "stale lock taken over, then released" "no lock" "$([[ -e .prep/.lock ]] && echo lock || echo 'no lock')"
 check "no temp files left" "" "$(find .prep -name '*.tmp')"
@@ -232,7 +234,7 @@ Q2 Bulk retry?
 Q3 Colour?
 -> none
 EOF
-sed -i 's/^ANSWER Q1:$/ANSWER Q1: pm question/' .prep/T3/questions.md
+sub 's/^ANSWER Q1:$/ANSWER Q1: pm question/' .prep/T3/questions.md
 before=$(cat .prep/pm-questions.md .prep/T3/*.md)
 out=$(prep3 --peek)
 check "peek shows pm without writing it" 'Q1 waiting on PM.

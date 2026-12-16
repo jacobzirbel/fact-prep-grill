@@ -51,8 +51,7 @@ To let the skills call the script without a prompt, add to `permissions.allow` i
 
 ## Smoke test
 
-From the repo root, in a bash shell with GNU sed (Git Bash works; the test uses them, `prep.js`
-doesn't):
+From the repo root, in bash (macOS's own and Git Bash work; the test needs it, `prep.js` doesn't):
 
 ```bash
 bash test/smoke.sh
