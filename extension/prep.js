@@ -152,8 +152,10 @@ function peek(dir) {
       }
       const lines = stdout.replace(/\r/g, '').split('\n');
       const at = lines.indexOf('To record:');
+      // A note on what the script did ("Q1 waiting on PM.") can come before the status line.
+      const head = at >= 0 ? lines.slice(0, at) : lines;
       // "Next:" is for the model, which numbers new items; not for the status bar.
-      const status = (lines[0] && at !== 0 ? lines[0] : '').replace(/\s*Next: [^.]*\.$/, '');
+      const status = (head.find((l) => l.startsWith('Open: ')) || '').replace(/\s*Next: [^.]*\.$/, '');
       resolve({
         ok: true,
         status,

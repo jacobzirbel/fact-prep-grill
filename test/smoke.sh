@@ -261,4 +261,32 @@ check "note before a batch" 'Q3 waiting on PM. Batch 2: F3 appended. Open: none.
 check "note before a batchless summary" 'F1 out of scope. out-of-scope.md appended. Open: none. Waiting on PM: Q1, Q3. Unconfirmed: F3. Next: F4, Q4, G1.' \
   "$(printf 'CORRECTION F1: oos\n' >> .prep/T3/facts.md; prep3 <<< $'@oos\nDark mode' | head -1)"
 
+# 15. The extension finds the status line under a note. Runs this repo's
+#     prep.js through extension/prep.js, with a stand-in for the vscode module.
+"${cmd[@]}" .prep/T5 > /dev/null <<'EOF'
+@facts
+- F1 One.
+@questions
+Q1 Who decides?
+-> Product
+Q2 Which limit?
+-> 5
+EOF
+sub 's/^ANSWER Q1:$/ANSWER Q1: pm question/' .prep/T5/questions.md
+cat > "$tmp/panel.js" <<'EOF'
+const Module = require('module');
+const [, , repo, dir] = process.argv;
+const settings = { nodePath: process.execPath, scriptPath: `${repo}/skills/fact-prep/prep.js` };
+const vscode = { workspace: { getConfiguration: () => ({ get: (k) => settings[k] }) } };
+const load = Module._load;
+Module._load = (name, ...rest) => (name === 'vscode' ? vscode : load(name, ...rest));
+require(`${repo}/extension/prep.js`).load(dir).then(({ peek }) => {
+  if (!peek.ok) { console.log(peek.error); return; }
+  console.log(`open ${peek.open} | pm ${peek.pm} | unconfirmed ${peek.unconfirmed}`);
+  for (const l of peek.toRecord) console.log(l);
+});
+EOF
+panel() { node "$tmp/panel.js" "$repo" "$1"; }
+check "panel: status under a note" 'open Q2 | pm Q1 | unconfirmed F1' "$(panel .prep/T5)"
+
 if [[ $fail -eq 0 ]]; then echo "all passed"; else exit 1; fi
