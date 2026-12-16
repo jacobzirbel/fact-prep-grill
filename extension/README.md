@@ -6,7 +6,9 @@ Run **Prep: Review ticket** from a file in `.prep/<ticket>/`, or from anywhere t
 The panel has two tabs:
 
 - **Facts**: confirm a fact (with an optional comment) or send a correction. A confirmed fact can
-  be unticked or get another comment.
+  be unticked or get another comment. Each fact is labelled by where it came from: `from code`
+  (it cites `(src: ...)`), `your answer` (it cites `(Qn)` or `(Gn)`), `your
+  correction` (only `(replaces Fn)`), or `model claim` (no citation).
 - **Questions**: open questions from `questions.md`, then `grilling.md`. Write an answer, start
   from the recommendation, or mark it a PM question or out of scope. A closed question shows its
   answer.

@@ -315,6 +315,18 @@ function notes(f) {
   return `<ul class="notes">${li.join('')}</ul>`;
 }
 
+/**
+ * Where a fact came from, read off its citation: `(src: ...)` is from the
+ * code, `(Qn)` or `(Gn)` is the user's answer, `(replaces Fn)` alone is the
+ * user's correction, and no citation is the model's own claim. Display only; the files carry no new syntax.
+ */
+function provenance(text) {
+  if (/\(src: [^)]*\)/.test(text)) return 'from code';
+  if (/\([QG][0-9]+\)/.test(text)) return 'your answer';
+  if (/\(replaces F[0-9]+\)/.test(text)) return 'your correction';
+  return 'model claim';
+}
+
 function factCard(f, i, n, left) {
   const id = esc(f.id);
   const open = factPending(f);
@@ -346,7 +358,7 @@ function factCard(f, i, n, left) {
     ${nav(i, n, `${left} left`)}
     <div class="card">
       <div class="row main">${main}</div>
-      <div class="id">${id}${state}</div>
+      <div class="id">${id} <span class="badge">${provenance(f.text)}</span>${state}</div>
       <div class="text">${inline(f.text)}</div>
       ${notes(f)}
       ${actions}
