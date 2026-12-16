@@ -6,6 +6,9 @@ expensive model grills you on the gaps in a fresh session.
 - `skills/fact-prep/` — the fact-prep skill (run it on Haiku) and `prep.js`, the only write path
   for both skills
 - `skills/grilling/` — grilling (run it on Opus). Starts from `facts.md` when fact-prep built one
+- `skills/to-spec/` — a fork of Matt Pocock's `to-spec`, run at the end of the grill session. It
+  writes the spec from the facts and `grilling.md` instead of exploring the repo, and keeps only
+  user stories that encode a decision, constraint or edge case
 - `test/smoke.sh` — runs `prep.js` through one ticket and checks every line it prints
 - `extension/` — VS Code editor for the files: one fact or question on screen at a time
 - `deploy.sh` — packages and installs the extension, then checks the installed skills match
@@ -52,8 +55,8 @@ writes the files and leaves git alone.
 
 ## Installing the skills
 
-This repo doesn't place the skills. Copy `skills/fact-prep/` and `skills/grilling/` into your
-skills folder however you manage skills. Two things the skills assume:
+This repo doesn't place the skills. Copy `skills/fact-prep/`, `skills/grilling/` and
+`skills/to-spec/` into your skills folder however you manage skills. Two things the skills assume:
 
 - **`prep.js` sits at `~/.claude/skills/fact-prep/prep.js`.** Both skills call it at that path.
   If you put it elsewhere, change the path in both `SKILL.md` files.
