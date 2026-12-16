@@ -14,7 +14,7 @@
 //   B) Server table: survives reload, needs a migration
 //   -> B, because reload loss breaks the main flow.
 //   @pm
-//   Q3 Who sets the retry cap? [Product]
+//   Q3
 //   @oos
 //   F15
 //   Q5
@@ -45,7 +45,8 @@
 //   - appends @facts, @questions and @grill to facts.md, questions.md and
 //     grilling.md under one "### Batch N" header
 //   - strikes every fact named by "(replaces Fn)"
-//   - appends each @pm line to pm-questions.md as "#<ticket> <line>"
+//   - logs each @pm question to pm-questions.md as
+//     "#<ticket> Qn <title> [<recommendation>]", copied from its file
 //   - for an @oos fact number, marks the fact "(out of scope)" and logs its
 //     text; a question number logs its title; any other line is logged as is
 //   - prints what it wrote, the status line, and under "To record:" what the
@@ -72,8 +73,12 @@
 // marking comments seen, or writing anything. The editor extension uses it; a
 // model never should, since a comment it peeks at would print again.
 //
-// Line handling follows the bash version this replaced: the files are split on
-// "\n" only, and a "\r" stays part of its line.
+//   prep.js --reply <task folder>/.prep/<ticket>
+// takes the user's chat reply on stdin, writes it into the files as if they had
+// typed it there, then goes on as a call with no input.
+//
+//   prep.js --format
+// prints how to write such a reply.
 'use strict';
 const fs = require('fs');
 const path = require('path');
