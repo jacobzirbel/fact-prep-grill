@@ -193,11 +193,43 @@ function edit(file, fn) {
   const uri = vscode.Uri.file(file).toString();
   const open = vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri);
   if (open && open.isDirty) throw new Error(`${name} has unsaved changes; save or revert it first`);
-  const text = fs.readFileSync(file, 'utf8');
-  const eol = text.includes('\r\n') ? '\r\n' : '\n';
-  const lines = text.split(/\r?\n/);
-  fn(lines);
-  fs.writeFileSync(file, lines.join(eol));
+  // .prep/.lock: prep.js takes the same lock, so neither overwrites the other.
+  const release = lock(path.dirname(path.dirname(file)));
+  try {
+    const text = fs.readFileSync(file, 'utf8');
+    const eol = text.includes('\r\n') ? '\r\n' : '\n';
+    const lines = text.split(/\r?\n/);
+    fn(lines);
+    // Temp file, then rename: the file is never half written.
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, lines.join(eol));
+    fs.renameSync(tmp, file);
+  } finally {
+    release();
+  }
+}
+
+/**
+ * Takes <.prep folder>/.lock the way prep.js does: create it or wait, and take
+ * over one older than 30 seconds, whose writer died. Waits at most 3 seconds:
+ * a prep.js call holds it for well under that.
+ */
+function lock(prepDir) {
+  const file = path.join(prepDir, '.lock');
+  const start = Date.now();
+  for (;;) {
+    try {
+      fs.writeFileSync(file, `${process.pid}\n`, { flag: 'wx' });
+      return () => { try { fs.unlinkSync(file); } catch { /* gone already */ } };
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+    }
+    let age = 0;
+    try { age = Date.now() - fs.statSync(file).mtimeMs; } catch { continue; }
+    if (age > 30000) { try { fs.unlinkSync(file); } catch { /* someone else took it */ } continue; }
+    if (Date.now() - start > 3000) throw new Error('prep.js is still writing this ticket; try again');
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+  }
 }
 
 /** Finds the fact's line at edit time, in case the file moved on. */

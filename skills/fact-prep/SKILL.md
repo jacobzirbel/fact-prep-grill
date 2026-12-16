@@ -18,7 +18,7 @@ In the task folder:
 
 For a wayfinder ticket at `issues/NN-<slug>.md`, `<ticket>` is `NN-<slug>`.
 
-Use `@pm` and `@oos` only when the user answers "pm question" or "out of scope", or rules a fact out.
+Use `@pm` and `@oos` only when the user answers `pm` or `oos` (or says "pm question" or "out of scope"), or rules a fact out.
 
 If facts.md or questions.md exist, read them first. Never rewrite what's in them; facts change only through the user's corrections.
 
@@ -28,19 +28,22 @@ Write only with `prep.js`, one call per message. Never change these files any ot
 
 Number new facts and questions yourself, going on from the `Next:` numbers in the last status line the script printed (`Next: F20, Q6, G1.`). A new ticket starts at F1 and Q1. The script refuses a batch that skips or repeats a number, and boxes the facts. Never write a box, and never tick one. To point at a fact or question that already exists, use its number: `(Q4)`, `(replaces F12)`, `@pm Q3`, `@oos F15`.
 
-Say the user's last reply was:
+Say the script's last output was:
 
 ```
-ANSWER Q2 no, the cap resets on login, so F9 is wrong
-ANSWER Q3 pm question
-ANSWER Q4 yes
-ANSWER Q5 out of scope
-F12 is wrong, it's per-user
-F15 out of scope
+Open: Q2–Q5. Unconfirmed: F12, F15. Next: F20, Q6, G1.
+To record:
+F12 CORRECTION: per-user, not global
+F15 CORRECTION: out of scope
+Q2 ANSWER: no, the cap resets on login, so F9 is wrong
+Q3 ANSWER: pm
+Q4 ANSWER: yes
+Q5 ANSWER: oos
+Not items, for you to handle:
 bulk retry UI is out of scope too
 ```
 
-The last status line ended `Next: F20, Q6, G1.` This call records that reply, adds one new finding, and asks three new questions:
+This call records all of it, adds one new finding, and asks three new questions:
 
 ```
 node ~/.claude/skills/fact-prep/prep.js <task folder>/.prep/<ticket> <<'EOF'
@@ -59,9 +62,9 @@ B) Server table: survives reload, needs a migration
 -> B, because reload loss breaks the main flow.
 Q8 Should the UI show the retry count?
 Users see a spinner either way.
--> No
+-> none
 @pm
-Q3 Who sets the retry cap? [Product]
+Q3
 @oos
 F15
 Q5
@@ -87,33 +90,39 @@ Each fact is one line, specific, and could be proven wrong. If your reading of t
 
 Ask only about a fork with meaningfully different outcomes that neither context nor a lookup settles. Otherwise look it up, or write the obvious answer as a fact. When unsure, ask.
 
-Write each question plain, as in the example: a `Q<n> <title>` line, then body lines, then one `-> <recommendation>` line. Start options with `A)`, `B)` when the user must weigh a trade-off. Every question has a recommendation, so "yes" is a full answer. The script adds all the formatting.
+Write each question plain, as in the example: a `Q<n> <title>` line, then body lines, then one `-> <recommendation>` line. Start options with `A)`, `B)` when the user must weigh a trade-off. Recommend when you can, so "yes" is a full answer. Write `-> none` when you can't honestly: too little to go on, options equally good, or it's the user's preference. The script adds all the formatting.
 
 ## Chat
 
 Your message is the line the script printed, such as `Batch 3: F20–F23, Q6–Q8 appended. Open: Q6–Q8. Unconfirmed: F20–F23. Next: F24, Q9, G1.`, plus at most one sentence, and only if that sentence changes the user's next decision.
 
-The user answers in the files, in chat, or both. When they answered in the files, or just say "done", get the answers by running the script with `< /dev/null`. Don't ask them to paste answers, and don't read the files for them. Its `To record:` lists what they wrote that isn't recorded yet, by number; you numbered these yourself, so the number is enough:
+The user answers in the files, in chat, or both. Either way you read their answers from the script, never from the files:
 
-```
-To record:
-F12 CORRECTION: per-user, not global
-F14 COMMENT: same for refresh tokens
-Q6 ANSWER: B, server table
-```
+- They answered in the files, or just say "done": run the script with `< /dev/null`.
+- They answered in chat: pass their message to the script as is, with `--reply`. It writes their answers into the files and prints the same output as `< /dev/null`. Don't reword their message or fix it first.
 
-Record everything under `To record:` in your next call, whether it came from `< /dev/null` or followed a write. A comment is printed only once. A line marked `(not in facts.md)` or `? unparsed:` is the user's, in a shape the script can't place: record it if its meaning is plain, otherwise ask. It keeps printing until the user fixes it in the file.
+  ```
+  node ~/.claude/skills/fact-prep/prep.js --reply <task folder>/.prep/<ticket> <<'EOF'
+  <the user's message>
+  EOF
+  ```
 
-In chat, the user replies like the reply under Writing. Record each line, from chat or from `To record:`:
+  If it refuses, show the user its message, which ends with the format, and wait. If they ask how to answer, run `node ~/.claude/skills/fact-prep/prep.js --format` and show its output.
 
-- Answer: a fact ending in `(Q4)`. If the answer also makes a fact wrong, one fact ending in `(Q4) (replaces F12)`.
+Its `To record:` lists what they wrote that isn't recorded yet, by number; you numbered these yourself, so the number is enough. Lines under `Not items, for you to handle:` are the rest of a chat reply: act on them if their meaning is plain, otherwise ask.
+
+Record everything under `To record:` in your next call, whether it came from `< /dev/null`, `--reply`, or followed a write. A comment is printed only once. A line marked `(not in facts.md)` or `? unparsed:` is the user's, in a shape the script can't place: record it if its meaning is plain, otherwise ask. It keeps printing until the user fixes it in the file.
+
+Record each line:
+
+- Answer: a fact ending in `(Q4)`. If the answer also makes a fact wrong, one fact ending in `(Q4) (replaces F12)`. An answer marked `(there was no recommendation to accept)` means nothing yet: ask what they meant.
 - Correction: act on it as written. Don't look up a correction that already gives the content.
   - If it gives the right content: a new fact with that content, ending in `(replaces F12)`.
   - If it asks you to look again: look, then write what you found as a new fact with its `(src: ...)`, ending in `(replaces F12)`.
   - If it rules the fact out: `F12` under `@oos`.
 - Comment: a note on a fact the user confirmed. If it adds something, write that as a new fact. Otherwise there is nothing to record.
-- pm question: an `@pm` line `Q3 <title> [<recommendation>]`. Copy the title and the `➡️` recommendation from questions.md; don't reword them.
-- out of scope: an `@oos` line. For a fact or question, its number alone (`F15`, `Q5`). For anything else, the item in a few words.
+- `pm` or "pm question": an `@pm` line with the number alone (`Q3`). The script copies the title and recommendation.
+- `oos` or "out of scope", on a question or as a correction: an `@oos` line with the number alone (`F15`, `Q5`). For anything else, the item in a few words.
 - A PM answer that arrives later is an ordinary answer.
 - A question an earlier answer made moot: a fact saying why, ending in its number: `(Q7)`. Otherwise it stays open and blocks the finish.
 

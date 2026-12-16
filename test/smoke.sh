@@ -126,10 +126,10 @@ COMMENT F1 (seen): also true on Tuesdays
 - [ ] **F3** Third fact. (replaces F2) (out of scope)
 - [ ] **F4** First question answered. (Q1)' "$(cat .prep/T1/facts.md)"
 check "out-of-scope.md" '#T1 F3 Third fact. (replaces F2)' "$(cat .prep/out-of-scope.md)"
-check "commits" '#T1 F3 out of scope.
-#T1 Batch 2: F3–F4, G1 appended. Struck F2.
-#T1 Comments seen.
-#T1 Batch 1: F1–F2, Q1 appended.' "$(git log --format=%s)"
+check "commits" 'prep: #T1 F3 out of scope.
+prep: #T1 Batch 2: F3–F4, G1 appended. Struck F2.
+prep: #T1 Comments seen.
+prep: #T1 Batch 1: F1–F2, Q1 appended.' "$(git log --format=%s)"
 
 # 8. A capital [X] tick counts, a list-prefixed correction is flagged, and a
 #    comment on a struck fact still prints once.
@@ -144,5 +144,75 @@ out=$(prep < /dev/null)
 check "unparsed keeps printing" 'Open: G1. Next: F5, Q2, G2.
 To record:
 ? unparsed: - CORRECTION F4: list-prefixed' "$out"
+
+# 9. A second ticket: CRLF input, no recommendation, @pm by number, chat replies.
+prep2() { "${cmd[@]}" "$@" .prep/T2; }
+out=$(printf '@facts\r\n- F1 One.\r\n- F2 Two.\r\n- F3 Three.\r\n@questions\r\nQ1 Who owns it?\r\n-> Product\r\nQ2 Which colour?\r\n-> none\r\n' | prep2)
+check "CRLF input" "Batch 1: F1–F3, Q1–Q2 appended. Open: Q1–Q2. Unconfirmed: F1–F3. Next: F4, Q3, G1." "$out"
+check "no recommendation" '1' "$(grep -c '^➡️ No recommendation$' .prep/T2/questions.md)"
+check "files stay LF" '0' "$(grep -c $'\r' .prep/T2/facts.md .prep/T2/questions.md | awk -F: '{s+=$2} END {print s}')"
+refused2() { # refused2 <label> <expected error> <input> [flag]
+  local out
+  if out=$(prep2 ${4:-} 2>&1 <<< "$3"); then out="(accepted)"; fi
+  check "$1" "$2" "$out"
+}
+refused2 "unknown section" "prep.js: unknown section @fact; use @facts, @questions, @grill, @pm, @oos" \
+  $'@fact\n- F4 Typo.'
+refused2 "@pm with text" "prep.js: an @pm line is a question's number alone, like Q3; prep.js copies its title and recommendation, got: Q1 Who owns it? [Product]" \
+  $'@pm\nQ1 Who owns it? [Product]'
+out=$(prep2 <<< $'@pm\nQ1')
+check "@pm by number" "Q1 waiting on PM. Open: Q2. Waiting on PM: Q1. Unconfirmed: F1–F3. Next: F4, Q3, G1." "$out"
+check "pm-questions.md" '#T2 Q1 Who owns it? [Product]' "$(cat .prep/pm-questions.md)"
+
+# 10. A chat reply goes into the files, all or nothing.
+before=$(cat .prep/T2/facts.md .prep/T2/questions.md)
+refused2 "reply refuses a bad item" "prep.js: nothing written; fix these and send the reply again:
+F9 is not in facts.md: F9 ok
+start a fact line with ok, wrong, note or oos: F2 per-user
+
+$("${cmd[@]}" --format)" $'F1 ok\nF9 ok\nF2 per-user' --reply
+check "refused reply writes nothing" "$before" "$(cat .prep/T2/facts.md .prep/T2/questions.md)"
+out=$(prep2 --reply <<'EOF'
+F1-F2 ok
+F3 wrong: it is four
+F1 note: also on Tuesdays
+Q2 yes
+thanks, looks good
+EOF
+)
+check "reply" 'Reply: ticked F1–F2; corrections on F3; comments on F1; answers to Q2.
+Open: Q2. Waiting on PM: Q1. Next: F4, Q3, G1.
+To record:
+F3 CORRECTION: it is four
+F1 COMMENT: also on Tuesdays
+Q2 ANSWER: yes (there was no recommendation to accept)
+Not items, for you to handle:
+thanks, looks good' "$out"
+check "reply in the files" '- [x] **F1** One.
+- [x] **F2** Two.
+- [ ] **F3** Three.
+CORRECTION F3: it is four
+COMMENT F1 (seen): also on Tuesdays' "$(grep -E '^(- |COMMENT|CORRECTION)' .prep/T2/facts.md)"
+refused2 "reply refuses a filled answer" "prep.js: nothing written; fix these and send the reply again:
+Q2 already has an answer in questions.md; change it there: Q2 blue
+
+$("${cmd[@]}" --format)" 'Q2 blue' --reply
+
+# 11. Git: commits are marked, and .prep/no-commit turns them off.
+check "reply commit" 'prep: #T2 Reply: ticked F1–F2; corrections on F3; comments on F1; answers to Q2.' "$(git log -1 --format=%s)"
+touch .prep/no-commit
+n=$(git rev-list --count HEAD)
+prep2 <<< $'@facts\n- F4 Four. (replaces F3)' > /dev/null
+check "no-commit" "$n" "$(git rev-list --count HEAD)"
+rm .prep/no-commit
+
+# 12. The lock: a live one makes the call wait, then give up; a stale one is taken over.
+echo 1 > .prep/.lock
+if out=$(PREP_LOCK_WAIT_MS=200 prep2 2>&1 < /dev/null); then out="(accepted)"; fi
+check "live lock" "prep.js: another write to $PWD/.prep is still running ($PWD/.prep/.lock); try again" "$out"
+touch -d '1 minute ago' .prep/.lock
+prep2 < /dev/null > /dev/null
+check "stale lock taken over, then released" "no lock" "$([[ -e .prep/.lock ]] && echo lock || echo 'no lock')"
+check "no temp files left" "" "$(find .prep -name '*.tmp')"
 
 if [[ $fail -eq 0 ]]; then echo "all passed"; else exit 1; fi

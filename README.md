@@ -15,6 +15,19 @@ All files for a ticket live in `<task folder>/.prep/<ticket>/`: `facts.md`, `que
 `grilling.md`. `.prep/pm-questions.md` and `.prep/out-of-scope.md` are shared by the tickets
 beside them.
 
+## What it does to your git repo
+
+**If the task folder is inside a git repo, `prep.js` commits after every call that changes a
+file.** It commits only the `.prep/` files that call wrote, never anything else you have
+changed or staged. Every message starts `prep: `, for example
+`prep: #T1 Batch 2: F3–F4, G1 appended.`, so the commits are easy to find, squash or drop.
+
+Those commits are the history of a ticket: `git log -p .prep/` shows what changed in each round,
+and `git checkout` undoes a bad one.
+
+To turn them off, create an empty file `.prep/no-commit` in the task folder. `prep.js` then
+writes the files and leaves git alone.
+
 ## Installing the skills
 
 This repo doesn't place the skills. Copy `skills/fact-prep/` and `skills/grilling/` into your
@@ -34,8 +47,7 @@ To let the skills call the script without a prompt, add to `permissions.allow` i
 "Bash(node ~/.claude/skills/fact-prep/prep.js:*)"
 ```
 
-`prep.js` commits with `core.autocrlf=false`, so the files stay LF in the repo. If the task repo
-has `core.autocrlf=true`, fresh checkouts get CRLF; set it to `false` for that repo.
+`prep.js` reads files with either line ending and always writes LF.
 
 ## Smoke test
 
@@ -50,9 +62,28 @@ To test another build of the script, pass the command: `bash test/smoke.sh node 
 
 It prints `ok` or `FAIL` per check, then `all passed`.
 
-## Answering in the files
+## Answering
 
-You can answer in chat, or in the files:
+Answer in the editor extension, in the files, or in chat. All three end up in the files.
+
+**In chat**, one item per line. The model passes your message to `prep.js --reply`, which
+writes it into the files; it refuses the whole message if one item line is wrong, and says
+which. `node ~/.claude/skills/fact-prep/prep.js --format` prints this list:
+
+```
+F5 ok               tick F5; also F1-F9 ok, or F1, F4 ok
+F5 ok, <note>       tick F5 and comment on it
+F5 wrong: <text>    correct F5; F5 wrong alone asks for another look
+F5 note: <text>     comment on F5
+F5 oos              F5 is out of scope
+Q3 <answer>         answer Q3; Q3 yes takes the recommendation
+Q3 pm               Q3 goes to the PM
+Q3 oos              Q3 is out of scope
+```
+
+G questions work like Q. Lines that don't start with a number go to the model as they are.
+
+**In the files:**
 
 - `ANSWER Q6: <text>` under the question, in `questions.md` (`ANSWER G6:` in `grilling.md`)
 - tick a fact you agree with: `- [x] **F5** ...`
@@ -61,3 +92,7 @@ You can answer in chat, or in the files:
 
 Then tell the model you answered in the files. `prep.js` lists what isn't recorded yet under
 `To record:`.
+
+A question can come with no recommendation (`➡️ No recommendation`) when the model has too
+little to go on, the options are equally good, or the answer is your preference. "yes" means
+nothing there; give the answer itself.

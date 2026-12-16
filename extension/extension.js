@@ -364,12 +364,14 @@ function questionCard(q, i, n, left) {
   else if (!isOpen) state = ' <span class="done">✓ Closed</span>';
   // A PM's answer arrives later as an ordinary answer, so a PM question stays editable.
   const editable = isOpen || isPm;
+  // "-> none" renders as "No recommendation": nothing to accept.
+  const noRec = q.rec.join(' ').trim() === 'No recommendation';
   const answer = editable ? `
       <label for="answer">Answer</label>
       <textarea id="answer" rows="4" data-draft="${id}:answer">${esc(q.answer.join('\n'))}</textarea>
       <div class="row">
         <button data-act="answer" data-id="${id}">Save answer</button>
-        <button class="secondary" data-act="acceptRec">Use recommendation</button>
+        ${noRec ? '' : '<button class="secondary" data-act="acceptRec">Use recommendation</button>'}
         <button class="secondary" data-act="quick" data-text="pm question" data-id="${id}">PM question</button>
         <button class="secondary" data-act="quick" data-text="out of scope" data-id="${id}">Out of scope</button>
       </div>

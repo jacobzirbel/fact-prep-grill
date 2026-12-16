@@ -82,29 +82,100 @@ const cp = require('child_process');
 class Die extends Error {}
 const die = (msg) => { throw new Die(msg); };
 
+const NO_REC = 'No recommendation';
+/** An answer that accepts the recommendation, and means nothing without one. */
+const ACCEPT = /^(yes|y|ok|okay|sure|agreed?|sounds good)[.!]?$/i;
+
+const FORMAT = `Answer in chat, one item per line:
+  F5 ok               tick F5; also F1-F9 ok, or F1, F4 ok
+  F5 ok, <note>       tick F5 and comment on it
+  F5 wrong: <text>    correct F5; F5 wrong alone asks for another look
+  F5 note: <text>     comment on F5
+  F5 oos              F5 is out of scope
+  Q3 <answer>         answer Q3; Q3 yes takes the recommendation
+  Q3 pm               Q3 goes to the PM
+  Q3 oos              Q3 is out of scope
+G questions work like Q. Lines that don't start with a number go to the model as they are.
+`;
+
 // ── Small helpers ────────────────────────────────────────────────────────────
 
 const SPACE = /[ \t\n\v\f\r]/g;
 const blank = (s) => s.replace(SPACE, '') === '';
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** The file's lines, split on "\n" only; a final newline adds no empty line. */
+/** The text's lines; a final newline adds no empty line. */
 function linesOf(text) {
   if (text === '') return [];
   const lines = text.split('\n');
   if (text.endsWith('\n')) lines.pop();
   return lines;
 }
-const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '');
-const fileLines = (file) => linesOf(read(file));
-const isFile = (file) => { try { return fs.statSync(file).isFile(); } catch { return false; } };
-const nonEmpty = (file) => { try { return fs.statSync(file).size > 0; } catch { return false; } };
 
-/** Rewrites each line of a file with fn, keeping everything else as is. */
-function rewrite(file, fn) {
-  const text = read(file);
-  const lines = text.split('\n');
-  fs.writeFileSync(file, lines.map(fn).join('\n'));
+// ── Files ────────────────────────────────────────────────────────────────────
+// Every read and write goes through here. Reads drop "\r", so a file with
+// CRLF line endings reads like one without, and every write is LF. Writes stay
+// in memory until commitFiles(), which writes each file to a temp file and
+// renames it over the old one: a file is never left half written.
+
+const store = new Map(); // file -> text, for files this call has changed
+const fromDisk = (file) => {
+  try { return fs.readFileSync(file, 'utf8').replace(/\r/g, ''); } catch { return null; }
+};
+const read = (file) => (store.has(file) ? store.get(file) : (fromDisk(file) ?? ''));
+const fileLines = (file) => linesOf(read(file));
+const isFile = (file) => store.has(file) || (() => { try { return fs.statSync(file).isFile(); } catch { return false; } })();
+const write = (file, text) => store.set(file, text);
+const append = (file, text) => write(file, read(file) + text);
+/** Rewrites each line of a file with fn. */
+const rewrite = (file, fn) => write(file, read(file).split('\n').map(fn).join('\n'));
+
+function commitFiles() {
+  for (const [file, text] of store) {
+    if (fromDisk(file) === text) continue;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, text);
+    // Windows refuses a rename while another program has the file open for a
+    // moment (an editor reloading it); try again briefly.
+    for (let i = 0; ; i++) {
+      try { fs.renameSync(tmp, file); break; } catch (e) {
+        if (i >= 20 || (e.code !== 'EPERM' && e.code !== 'EBUSY' && e.code !== 'EACCES')) {
+          try { fs.unlinkSync(tmp); } catch { /* gone already */ }
+          throw e;
+        }
+        sleep(50);
+      }
+    }
+  }
+}
+
+const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+// ── Lock ─────────────────────────────────────────────────────────────────────
+// One writer at a time per .prep folder: this script and the editor extension
+// both take .prep/.lock before they read a file they will change. A lock older
+// than 30 seconds belongs to a writer that died, and is taken over.
+
+const LOCK_STALE_MS = 30000;
+
+function lock(prepDir) {
+  const file = path.join(prepDir, '.lock');
+  const wait = Number(process.env.PREP_LOCK_WAIT_MS || 10000);
+  fs.mkdirSync(prepDir, { recursive: true });
+  for (const start = Date.now(); ;) {
+    try {
+      fs.writeFileSync(file, `${process.pid}\n`, { flag: 'wx' });
+      return () => { try { fs.unlinkSync(file); } catch { /* gone already */ } };
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+    }
+    let age = 0;
+    try { age = Date.now() - fs.statSync(file).mtimeMs; } catch { continue; }
+    if (age > LOCK_STALE_MS) { try { fs.unlinkSync(file); } catch { /* someone else took it */ } continue; }
+    if (Date.now() - start > wait) die(`another write to ${prepDir} is still running (${file}); try again`);
+    sleep(50);
+  }
 }
 
 /** The largest number in any match of re (global) across the files, 0 if none. */
@@ -144,10 +215,16 @@ const numeric = (a, b) => a - b;
 
 // ── Arguments ────────────────────────────────────────────────────────────────
 
+const USAGE = 'usage: prep.js [--peek | --reply] <task folder>/.prep/<ticket> < input, or prep.js --format';
+
+const releases = []; // run on exit, error or not
+
 function main(argv) {
-  let peek = false;
-  if (argv[0] === '--peek') { peek = true; argv = argv.slice(1); }
-  if (argv.length !== 1) die('usage: prep.js [--peek] <task folder>/.prep/<ticket> < batch');
+  if (argv.length === 1 && argv[0] === '--format') { process.stdout.write(FORMAT); return; }
+  const mode = argv[0] === '--peek' || argv[0] === '--reply' ? argv[0].slice(2) : 'batch';
+  if (mode !== 'batch') argv = argv.slice(1);
+  const peek = mode === 'peek';
+  if (argv.length !== 1 || argv[0].startsWith('--')) die(USAGE);
   const arg = argv[0];
   const given = arg.endsWith('/') ? arg.slice(0, -1) : arg;
   const ticket = path.basename(given);
@@ -172,12 +249,16 @@ function main(argv) {
 
   // ── Read the sections ──────────────────────────────────────────────────────
   const sec = { facts: '', questions: '', grill: '', pm: '', oos: '' };
+  let input = '';
   if (!peek) {
-    let input = '';
-    try { input = fs.readFileSync(0, 'utf8'); } catch (e) { if (e.code !== 'EOF' && e.code !== 'EAGAIN') throw e; }
+    releases.push(lock(path.join(root, '.prep')));
+    try { input = fs.readFileSync(0, 'utf8').replace(/\r/g, ''); } catch (e) { if (e.code !== 'EOF' && e.code !== 'EAGAIN') throw e; }
+  }
+  if (mode === 'batch') {
     let section = '';
     for (const line of linesOf(input)) {
       if (/^@(facts|questions|grill|pm|oos)$/.test(line)) { section = line.slice(1); continue; }
+      if (/^@\S*$/.test(line)) die(`unknown section ${line}; use @facts, @questions, @grill, @pm, @oos`);
       if (!section) {
         if (blank(line)) continue;
         die(`text before the first @section: ${line}`);
@@ -205,6 +286,20 @@ function main(argv) {
     const re = new RegExp(`^❓ \\*\\*${p}${n}\\*\\*`);
     return fileLines(qfile(p)).filter((l) => re.test(l)).join('\n');
   };
+  /** The question's title and recommendation, from its file or this batch, or null. */
+  const questionInfo = (p, n) => {
+    const lines = [...fileLines(qfile(p)), ...(p === 'G' ? grill : questions).split('\n')];
+    const i = lines.findIndex((l) => l.startsWith(`❓ **${p}${n}** - **`));
+    if (i < 0) return null;
+    const title = (/^❓ \*\*[QG][0-9]+\*\* - \*\*(.*?)\*\*:/.exec(lines[i]) || [])[1] || '';
+    let rec = '';
+    for (let j = i + 1; j < lines.length; j++) {
+      const l = lines[j];
+      if (l.startsWith('❓ ') || /^---[ \t]*$/.test(l) || /^### /.test(l)) break;
+      if (l.startsWith('➡️ ')) { rec = l.slice('➡️ '.length); break; }
+    }
+    return { title, rec };
+  };
   /** In its file, or in this batch. */
   const exists = (p, n) => {
     const re = new RegExp(`^❓ \\*\\*${p}${n}\\*\\*`);
@@ -231,8 +326,7 @@ function main(argv) {
     const corrected = new Set();
     const notes = [];
     const unparsed = [];
-    for (const raw of fileLines(factsFile)) {
-      const l = raw.replace(/\r$/, '');
+    for (const l of fileLines(factsFile)) {
       if (/^- \[[ xX]\] (~~)?\*\*F[0-9]+\*\* /.test(l)) {
         const id = l.replace(/^- \[[ xX]\] (~~)?\*\*/, '').replace(/\*\*[\s\S]*/, '');
         if (!text.has(id)) order.push(id);
@@ -269,7 +363,8 @@ function main(argv) {
       if (n.kind === 'COMMENT') comments.push(Number(n.id.slice(1)));
     }
     for (const u of unparsed) record.push(`? unparsed: ${u}`);
-    return { unconfirmed, record, comments };
+    const live = new Set(order.filter((id) => !dead.get(id)));
+    return { unconfirmed, record, comments, all: new Set(order), live };
   }
 
   const nextIds = () => `Next: F${highest(/\*\*F[0-9]+\*\*/g, factsFile) + 1}, `
@@ -309,15 +404,27 @@ function main(argv) {
     let id = '';
     let buf = [];
     let inAns = false;
+    let heading = '';
+    const noRec = new Set();
     const flush = () => {
-      if (id !== '') buf.forEach((b, i) => rows.push([i === 0 ? id : '', i === 0 ? `ANSWER: ${b}` : b]));
+      if (id !== '') {
+        buf.forEach((b, i) => {
+          let line = i === 0 ? `ANSWER: ${b}` : b;
+          if (i === 0 && buf.length === 1 && noRec.has(id) && ACCEPT.test(b)) line += ' (there was no recommendation to accept)';
+          rows.push([i === 0 ? id : '', line]);
+        });
+      }
       id = '';
       buf = [];
     };
     const ansRe = new RegExp(`^ANSWER ${p}[0-9]+:`);
-    for (const raw of fileLines(qfile(p))) {
-      const l = raw.replace(/\r$/, '');
-      if (l.startsWith('❓ ')) { flush(); inAns = false; continue; }
+    for (const l of fileLines(qfile(p))) {
+      if (l.startsWith('❓ ')) {
+        flush(); inAns = false;
+        heading = (/^❓ \*\*([QG][0-9]+)\*\*/.exec(l) || [])[1] || '';
+        continue;
+      }
+      if (l === `➡️ ${NO_REC}` && heading) { noRec.add(heading); continue; }
       if (ansRe.test(l)) {
         flush();
         const s = l.slice('ANSWER '.length);
@@ -367,9 +474,14 @@ function main(argv) {
     touched.add(factsFile);
   }
 
-  /** Commits the touched files, if the task folder is in a git repo. */
+  /**
+   * Commits the files this call wrote, and only those, if the task folder is
+   * in a git repo and .prep/no-commit doesn't exist. Every message starts
+   * "prep: ", so these commits are easy to spot, squash or drop.
+   */
   function commit(message) {
     if (touched.size === 0) return;
+    if (isFile(path.join(root, '.prep', 'no-commit'))) return;
     const inside = cp.spawnSync('git', ['-C', root, 'rev-parse', '--is-inside-work-tree'], { stdio: 'ignore' });
     if (inside.error || inside.status !== 0) return;
     const files = [...touched].sort();
@@ -379,11 +491,20 @@ function main(argv) {
       { stdio: ['ignore', 'inherit', 'inherit'] });
     const add = git('add', '--', ...files);
     const ok = !add.error && add.status === 0
-      && ((c) => !c.error && c.status === 0)(git('commit', '-q', '-m', message, '--', ...files));
+      && ((c) => !c.error && c.status === 0)(git('commit', '-q', '-m', `prep: ${message}`, '--', ...files));
     if (!ok) process.stderr.write('prep.js: written, but the git commit failed\n');
   }
 
-  const finish = () => process.stdout.write(out.join(''));
+  const finish = () => { commitFiles(); process.stdout.write(out.join('')); };
+
+  // ── Reply ──────────────────────────────────────────────────────────────────
+  // The user's chat reply, written into the files as if they had typed it
+  // there; then the call goes on as a status call, so "To record:" lists it.
+  let replyNote = '';
+  if (mode === 'reply') {
+    if (!anyTicketFile()) die(`nothing for ${ticket} yet; a reply needs facts or questions to answer`);
+    replyNote = applyReply(input);
+  }
 
   // ── Status only ────────────────────────────────────────────────────────────
   if (peek) {
@@ -394,11 +515,112 @@ function main(argv) {
   }
   if (!facts && !questions && !grill && blank(pm) && blank(oos)) {
     if (!anyTicketFile()) die(`nothing for ${ticket} yet, and nothing to write. A new ticket starts at F1, Q1, G1`);
+    if (replyNote) print(replyNote.split('\n')[0]);
     const s = statusLine();
     if (s) print(s);
     pending();
+    if (replyNote.includes('\n')) print(replyNote.slice(replyNote.indexOf('\n') + 1));
     finish();
-    return commit(`#${ticket} Comments seen.`);
+    return commit(mode === 'reply' ? `#${ticket} ${replyNote.split('\n')[0]}` : `#${ticket} Comments seen.`);
+  }
+
+  /**
+   * Writes the reply's item lines into the files. Returns a summary line, then
+   * any lines that weren't items. Checks every item first; one bad item and
+   * nothing is written.
+   */
+  function applyReply(text) {
+    const facts0 = scanFacts();
+    const errors = [];
+    const ticks = [];
+    const notes = []; // [id, kind, text]
+    const answers = []; // [p, n, text]
+    const other = [];
+    const filled = new Set();
+    for (const p of ['Q', 'G']) for (const [id] of answerBlocks(p)) if (id) filled.add(id);
+    for (const raw of linesOf(text)) {
+      const line = raw.trim();
+      if (line === '') continue;
+      if (!/^[FQG][0-9]/.test(line)) { other.push(raw); continue; }
+      const head = /^([FQG])[0-9]+(?:\s*[-–,]\s*[FQG]?[0-9]+)*/.exec(line);
+      let rest = line.slice(head[0].length);
+      if (rest !== '' && !/^[\s:]/.test(rest)) { errors.push(`can't tell where the numbers end: ${line}`); continue; }
+      rest = rest.replace(/^\s*:?\s*/, '');
+      const p = head[1];
+      const ids = [];
+      let bad = false;
+      for (const t of head[0].matchAll(/([-–,])?\s*([FQG])?([0-9]+)/g)) {
+        if (t[2] && t[2] !== p) bad = true;
+        const n = Number(t[3]);
+        if (/[-–]/.test(t[1] || '') && ids.length) {
+          for (let k = ids[ids.length - 1] + 1; k <= n; k++) ids.push(k);
+        } else ids.push(n);
+      }
+      if (bad) { errors.push(`one line names one kind, F, Q or G: ${line}`); continue; }
+      if (p === 'F') {
+        const m = /^(ok|okay|yes|y|agreed?|confirmed?|✓|wrong|no|fix|correction|note|comment|oos|out of scope)\b[\s,:.]*([\s\S]*)$/i.exec(rest);
+        if (!m) { errors.push(`start a fact line with ok, wrong, note or oos: ${line}`); continue; }
+        const word = m[1].toLowerCase();
+        const more = m[2].trim();
+        for (const n of ids) {
+          const id = `F${n}`;
+          const live = facts0.live.has(id);
+          if (!facts0.all.has(id)) { errors.push(`${id} is not in facts.md: ${line}`); continue; }
+          if (!live) { errors.push(`${id} is struck or out of scope: ${line}`); continue; }
+          if (/^(ok|okay|yes|y|agreed?|confirmed?|✓)$/.test(word)) {
+            ticks.push(n);
+            if (more) notes.push([id, 'COMMENT', more]);
+          } else if (/^(note|comment)$/.test(word)) {
+            if (!more) { errors.push(`${id} note needs its text: ${line}`); continue; }
+            notes.push([id, 'COMMENT', more]);
+          } else if (/^(oos|out of scope)$/.test(word)) {
+            notes.push([id, 'CORRECTION', 'out of scope']);
+          } else {
+            notes.push([id, 'CORRECTION', more || 'wrong; look again']);
+          }
+        }
+        continue;
+      }
+      if (!rest) { errors.push(`give the answer after the number: ${line}`); continue; }
+      for (const n of ids) {
+        const id = `${p}${n}`;
+        if (!questionInfo(p, n)) errors.push(`${id} is not in ${path.basename(qfile(p))}: ${line}`);
+        else if (closed(p, n)) errors.push(`${id} is already answered or out of scope: ${line}`);
+        else if (filled.has(id)) errors.push(`${id} already has an answer in ${path.basename(qfile(p))}; change it there: ${line}`);
+        else if (answers.some((a) => a[0] + a[1] === id)) errors.push(`${id} is answered twice: ${line}`);
+        else answers.push([p, n, rest]);
+      }
+    }
+    if (errors.length) die(`nothing written; fix these and send the reply again:\n${errors.join('\n')}\n\n${FORMAT}`);
+
+    for (const n of ticks) rewrite(factsFile, (l) => l.replace(new RegExp(`^- \\[ \\] (\\*\\*F${n}\\*\\* )`), '- [x] $1'));
+    for (const [id, kind, note] of notes) {
+      const lines = read(factsFile).split('\n');
+      const factRe = new RegExp(`^- \\[[ xX]\\] \\*\\*${id}\\*\\* `);
+      let end = lines.findIndex((l) => factRe.test(l));
+      for (let i = end + 1; i < lines.length; i++) {
+        if (lines[i].startsWith('### ')) break;
+        if (lines[i].trim()) end = i;
+      }
+      lines.splice(end + 1, 0, `${kind} ${id}: ${note.replace(/\s+/g, ' ')}`);
+      write(factsFile, lines.join('\n'));
+    }
+    for (const [p, n, answer] of answers) {
+      const re = new RegExp(`^ANSWER ${p}${n}:[ \\t]*$`);
+      rewrite(qfile(p), (l) => (re.test(l) ? `ANSWER ${p}${n}: ${answer}` : l));
+      touched.add(qfile(p));
+    }
+    if (ticks.length || notes.length) touched.add(factsFile);
+
+    const parts = [];
+    if (ticks.length) parts.push(`ticked ${ranges('F', [...new Set(ticks)].sort(numeric))}`);
+    const named = (kind) => notes.filter((x) => x[1] === kind).map((x) => x[0]);
+    if (named('CORRECTION').length) parts.push(`corrections on ${named('CORRECTION').join(', ')}`);
+    if (named('COMMENT').length) parts.push(`comments on ${named('COMMENT').join(', ')}`);
+    if (answers.length) parts.push(`answers to ${answers.map((a) => a[0] + a[1]).join(', ')}`);
+    let note = `Reply: ${parts.length ? parts.join('; ') : 'nothing to write'}.`;
+    if (other.length) note += `\nNot items, for you to handle:\n${other.join('\n')}`;
+    return note;
   }
 
   // ── Check ──────────────────────────────────────────────────────────────────
@@ -484,13 +706,18 @@ function main(argv) {
   if (questions) checkNew('Q', 'questions', questions, newQ);
   if (grill) checkNew('G', 'grill', grill, newG);
 
+  // @pm takes numbers alone; the title and recommendation come from the file.
+  const pmLines = [];
   for (const line of pm.split('\n')) {
     if (blank(line)) continue;
-    const m = /^([QG])([0-9]+) [\s\S]+/.exec(line);
-    if (!m) die(`a @pm line must start with its question, like 'Q7 <question> [<rec>]', got: ${line}`);
+    const m = /^([QG])([0-9]+)$/.exec(line.trim());
+    if (!m) die(`an @pm line is a question's number alone, like Q3; prep.js copies its title and recommendation, got: ${line}`);
     const [, p, q] = m;
-    if (!exists(p, q)) die(`@pm names ${p}${q}, which is not in ${path.basename(qfile(p))}`);
-    if (logged(pmFile, p, q)) die(`${p}${q} is already waiting on PM`);
+    const info = questionInfo(p, q);
+    if (!info) die(`@pm names ${p}${q}, which is not in ${path.basename(qfile(p))}`);
+    if (closed(p, q)) die(`${p}${q} is already answered or out of scope; it can't wait on PM`);
+    if (logged(pmFile, p, q) || pmLines.some((x) => x.id === `${p}${q}`)) die(`${p}${q} is already waiting on PM`);
+    pmLines.push({ id: `${p}${q}`, text: `${p}${q} ${info.title} [${info.rec}]` });
   }
 
   for (const line of oos.split('\n')) {
@@ -516,13 +743,12 @@ function main(argv) {
   }
 
   // ── Write ──────────────────────────────────────────────────────────────────
-  fs.mkdirSync(ticketDir, { recursive: true });
   let batch = 0;
   let oosText = false;
 
   const appendBatch = (file, content) => {
-    if (nonEmpty(file)) fs.appendFileSync(file, '\n');
-    fs.appendFileSync(file, `### Batch ${batch}\n\n${content}\n`);
+    if (read(file) !== '') append(file, '\n');
+    append(file, `### Batch ${batch}\n\n${content}\n`);
     touched.add(file);
   };
   if (facts || questions || grill) {
@@ -537,9 +763,8 @@ function main(argv) {
     rewrite(factsFile, (l) => l.replace(re, `- $1 ~~$2~~ replaced by F${n}`));
   }
 
-  for (const line of pm.split('\n')) {
-    if (blank(line)) continue;
-    fs.appendFileSync(pmFile, `#${ticket} ${line}\n`);
+  for (const { text } of pmLines) {
+    append(pmFile, `#${ticket} ${text}\n`);
     touched.add(pmFile);
   }
 
@@ -551,16 +776,16 @@ function main(argv) {
       const prefix = new RegExp(`^- \\[[ xX]\\] \\*\\*F${n}\\*\\* `);
       const text = factLine(n).split('\n').map((l) => l.replace(prefix, '')).join('\n').replace(/\n+$/, '');
       rewrite(factsFile, (l) => (prefix.test(l) ? `${l} (out of scope)` : l));
-      fs.appendFileSync(oosFile, `#${ticket} F${n} ${text}\n`);
+      append(oosFile, `#${ticket} F${n} ${text}\n`);
       touched.add(factsFile);
     } else if ((m = /^([QG])([0-9]+)$/.exec(line))) {
       const [, p, n] = m;
       const title = questionLine(p, n).split('\n')
         .map((l) => l.replace(/^❓ \*\*[QG][0-9]+\*\* - /, '').replace(/^\*\*([^*]+)\*\*[\s\S]*/, '$1'))
         .join('\n').replace(/\n+$/, '');
-      fs.appendFileSync(oosFile, `#${ticket} ${p}${n} ${title}\n`);
+      append(oosFile, `#${ticket} ${p}${n} ${title}\n`);
     } else {
-      fs.appendFileSync(oosFile, `#${ticket} ${line}\n`);
+      append(oosFile, `#${ticket} ${line}\n`);
       oosText = true;
     }
     touched.add(oosFile);
@@ -574,7 +799,7 @@ function main(argv) {
   for (const [old] of replaces) summary += ` Struck F${old}.`;
   for (const n of oosFacts) summary += ` F${n} out of scope.`;
   for (const x of oosQs) summary += ` ${x} out of scope.`;
-  if (!blank(pm)) summary += ' pm-questions.md appended.';
+  for (const { id } of pmLines) summary += ` ${id} waiting on PM.`;
   if (oosText) summary += ' out-of-scope.md appended.';
   summary = summary.replace(/^ /, '');
   const written = summary;
@@ -617,8 +842,7 @@ function render(p, secName, num, input) {
     id = '';
   };
   const headRe = new RegExp(`^${p}([0-9]+) `);
-  for (const raw of input.split('\n')) {
-    const line = raw.replace(/\r$/, '');
+  for (const line of input.split('\n')) {
     if (/^[ \t]*$/.test(line)) continue;
     if (line.includes('❓') || line.includes('➡️') || /^ANSWER /.test(line)) {
       die(`write questions plain; prep.js adds the formatting: ${line}`);
@@ -640,6 +864,7 @@ function render(p, secName, num, input) {
     if (line.startsWith('->')) {
       if (rec !== '') die(`${id} has more than one -> line`);
       rec = line.replace(/^->[ \t]*/, '');
+      if (/^none\.?$/i.test(rec)) rec = NO_REC;
       inRec = true;
       continue;
     }
@@ -656,4 +881,6 @@ try {
   if (!(e instanceof Die)) throw e;
   process.stderr.write(`prep.js: ${e.message}\n`);
   process.exitCode = 1;
+} finally {
+  for (const release of releases) release();
 }
