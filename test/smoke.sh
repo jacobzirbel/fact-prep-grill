@@ -117,6 +117,10 @@ refused "refuses a skipped question number" "prep.js: questions must continue fr
 refused "refuses @oos on a fact replaced in the same batch" \
   "prep.js: F4 is replaced in this batch; put its replacement in @oos instead" \
   $'@facts\n- F5 New. (replaces F4)\n@oos\nF4'
+refused "refuses a fact twice in @oos" "prep.js: @oos names F4 twice" $'@oos\nF4\nF4'
+refused "refuses a question twice in @oos" "prep.js: @oos names G1 twice" $'@oos\nG1\nG1'
+refused "refuses a question in both @pm and @oos" "prep.js: G1 is in both @pm and @oos; pick one" \
+  $'@pm\nG1\n@oos\nG1'
 
 # 7. The files.
 check "facts.md" '### Batch 1

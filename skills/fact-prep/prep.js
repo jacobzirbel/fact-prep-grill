@@ -804,6 +804,8 @@ function main(argv) {
       const [, p, q] = m;
       if (questionLine(p, q) === '') die(`@oos names ${p}${q}, which is not in ${path.basename(qfile(p))}`);
       if (logged(oosFile, p, q)) die(`${p}${q} is already out of scope`);
+      if (oosQs.includes(`${p}${q}`)) die(`@oos names ${p}${q} twice`);
+      if (pmLines.some((x) => x.id === `${p}${q}`)) die(`${p}${q} is in both @pm and @oos; pick one`);
       oosQs.push(`${p}${q}`);
       continue;
     }
@@ -815,6 +817,7 @@ function main(argv) {
     if (existing.includes('~~')) die(`F${n} is struck; it cannot go out of scope`);
     if (existing.endsWith('(out of scope)')) die(`F${n} is already out of scope`);
     if (replaces.some(([old]) => old === n)) die(`F${n} is replaced in this batch; put its replacement in @oos instead`);
+    if (oosFacts.includes(n)) die(`@oos names F${n} twice`);
     oosFacts.push(n);
   }
 
