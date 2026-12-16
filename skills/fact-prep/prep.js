@@ -871,8 +871,7 @@ function main(argv) {
   for (const x of oosQs) summary += ` ${x} out of scope.`;
   for (const { id } of pmLines) summary += ` ${id} waiting on PM.`;
   if (oosText) summary += ' out-of-scope.md appended.';
-  if (keywordNote) summary = ` ${keywordNote}${summary}`;
-  summary = summary.replace(/^ /, '');
+  summary = [keywordNote, summary.trim()].filter(Boolean).join(' ');
   const written = summary;
   const status = statusLine();
   if (status) summary += ` ${status}`;

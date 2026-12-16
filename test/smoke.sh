@@ -254,4 +254,11 @@ Q1 ANSWER: Product, through the admin page' "$out"
 check "oos logged" '#T3 Q2 Bulk retry?
 #T3 F2 Two.' "$(grep '^#T3' .prep/out-of-scope.md)"
 
+# 14. A batch call that also acts on an answer says both, one space apart.
+sub 's/^ANSWER Q3:$/ANSWER Q3: pm/' .prep/T3/questions.md
+check "note before a batch" 'Q3 waiting on PM. Batch 2: F3 appended. Open: none. Waiting on PM: Q1, Q3. Unconfirmed: F1, F3. Next: F4, Q4, G1.' \
+  "$(prep3 <<< $'@facts\n- F3 Three.' | head -1)"
+check "note before a batchless summary" 'F1 out of scope. out-of-scope.md appended. Open: none. Waiting on PM: Q1, Q3. Unconfirmed: F3. Next: F4, Q4, G1.' \
+  "$(printf 'CORRECTION F1: oos\n' >> .prep/T3/facts.md; prep3 <<< $'@oos\nDark mode' | head -1)"
+
 if [[ $fail -eq 0 ]]; then echo "all passed"; else exit 1; fi
