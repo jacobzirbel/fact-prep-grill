@@ -134,17 +134,29 @@ const append = (file, text) => write(file, read(file) + text);
 const rewrite = (file, fn) => write(file, read(file).split('\n').map(fn).join('\n'));
 
 function commitFiles() {
-  for (const [file, text] of store) {
-    if (fromDisk(file) === text) continue;
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, text);
+  // Every temp file is written before any rename, so a failed write (disk
+  // full, say) changes nothing, and only a crash between two renames can
+  // leave the files out of step. The auto-commit is the recovery for that.
+  const staged = [];
+  try {
+    for (const [file, text] of store) {
+      if (fromDisk(file) === text) continue;
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const tmp = `${file}.${process.pid}.tmp`;
+      staged.push([file, tmp]);
+      fs.writeFileSync(tmp, text);
+    }
+  } catch (e) {
+    for (const [, tmp] of staged) { try { fs.unlinkSync(tmp); } catch { /* never written */ } }
+    throw e;
+  }
+  for (const [k, [file, tmp]] of staged.entries()) {
     // Windows refuses a rename while another program has the file open for a
     // moment (an editor reloading it); try again briefly.
     for (let i = 0; ; i++) {
       try { fs.renameSync(tmp, file); break; } catch (e) {
         if (i >= 20 || (e.code !== 'EPERM' && e.code !== 'EBUSY' && e.code !== 'EACCES')) {
-          try { fs.unlinkSync(tmp); } catch { /* gone already */ }
+          for (const [, t] of staged.slice(k)) { try { fs.unlinkSync(t); } catch { /* gone already */ } }
           throw e;
         }
         sleep(50);
@@ -802,6 +814,7 @@ function main(argv) {
     if (existing === '') die(`@oos names F${n}, which is not in facts.md`);
     if (existing.includes('~~')) die(`F${n} is struck; it cannot go out of scope`);
     if (existing.endsWith('(out of scope)')) die(`F${n} is already out of scope`);
+    if (replaces.some(([old]) => old === n)) die(`F${n} is replaced in this batch; put its replacement in @oos instead`);
     oosFacts.push(n);
   }
 

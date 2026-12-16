@@ -112,6 +112,9 @@ refused "refuses an unnumbered question" "prep.js: number each question; the nex
   $'@questions\nQ No number?\n-> Yes'
 refused "refuses a skipped question number" "prep.js: questions must continue from G2, got G3" \
   $'@grill\nG3 Skipped?\n-> Yes'
+refused "refuses @oos on a fact replaced in the same batch" \
+  "prep.js: F4 is replaced in this batch; put its replacement in @oos instead" \
+  $'@facts\n- F5 New. (replaces F4)\n@oos\nF4'
 
 # 7. The files.
 check "facts.md" '### Batch 1
