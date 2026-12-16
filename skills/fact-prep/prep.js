@@ -57,7 +57,8 @@
 //     or comment naming a fact that isn't in facts.md ("F99 (not in
 //     facts.md) ..."), and one in the wrong shape ("? unparsed: <line>").
 //     A tick may be [x] or [X].
-//   - commits the touched files if the task folder is in a git repo
+//   - with PREP_COMMIT=1 set, commits the touched files if the task folder is
+//     in a git repo and has no .prep/no-commit
 // Status line:
 //   Open:            questions not closed and not waiting on PM
 //   Waiting on PM:   questions logged in pm-questions.md
@@ -143,7 +144,8 @@ const rewrite = (file, fn) => write(file, read(file).split('\n').map(fn).join('\
 function commitFiles() {
   // Every temp file is written before any rename, so a failed write (disk
   // full, say) changes nothing, and only a crash between two renames can
-  // leave the files out of step. The auto-commit is the recovery for that.
+  // leave the files out of step. With PREP_COMMIT=1, the last commit is the
+  // recovery for that.
   const staged = [];
   try {
     for (const [file, text] of store) {
@@ -636,12 +638,14 @@ function main(argv) {
   }
 
   /**
-   * Commits the files this call wrote, and only those, if the task folder is
-   * in a git repo and .prep/no-commit doesn't exist. Every message starts
-   * "prep: ", so these commits are easy to spot, squash or drop.
+   * With PREP_COMMIT=1, commits the files this call wrote, and only those, if
+   * the task folder is in a git repo. A .prep/no-commit file turns it off for
+   * one task folder. Every message starts "prep: ", so these commits are easy
+   * to spot, squash or drop.
    */
   function commit(message) {
     if (touched.size === 0) return;
+    if (process.env.PREP_COMMIT !== '1') return;
     if (isFile(path.join(root, '.prep', 'no-commit'))) return;
     const inside = cp.spawnSync('git', ['-C', root, 'rev-parse', '--is-inside-work-tree'], { stdio: 'ignore' });
     if (inside.error || inside.status !== 0) return;

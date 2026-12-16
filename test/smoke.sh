@@ -6,6 +6,7 @@
 #   bash test/smoke.sh                                   # runs prep.js
 #   bash test/smoke.sh node path/to/prep.js              # runs any command
 set -euo pipefail
+export PREP_COMMIT=1 # commits are off by default; the test checks them
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 if [[ $# -eq 0 ]]; then set -- node "$repo/skills/fact-prep/prep.js"; fi
@@ -207,13 +208,16 @@ Q2 already has an answer in questions.md; change it there: Q2 blue
 
 $("${cmd[@]}" --format)" 'Q2 blue' --reply
 
-# 11. Git: commits are marked, and .prep/no-commit turns them off.
+# 11. Git: commits are marked, off by default, and .prep/no-commit stops them.
 check "reply commit" 'prep: #T2 Reply: ticked F1–F2; corrections on F3; comments on F1; answers to Q2.' "$(git log -1 --format=%s)"
 touch .prep/no-commit
 n=$(git rev-list --count HEAD)
 prep2 <<< $'@facts\n- F4 Four. (replaces F3)' > /dev/null
 check "no-commit" "$n" "$(git rev-list --count HEAD)"
 rm .prep/no-commit
+(unset PREP_COMMIT; prep2 <<< $'@facts\n- F5 Five.' > /dev/null)
+check "commits off by default: file written" '- [ ] **F5** Five.' "$(grep 'F5' .prep/T2/facts.md)"
+check "commits off by default: no commit" "$n" "$(git rev-list --count HEAD)"
 
 # 12. The lock: a live one makes the call wait, then give up; a stale one is taken over.
 echo 1 > .prep/.lock

@@ -40,18 +40,24 @@ PM-UNCLEAR T4/Q2 (Dana, teams, 2026-12-16): "Which limit?"
 
 Any other line is left alone.
 
-## What it does to your git repo
+## Git commits
 
-**If the task folder is inside a git repo, `prep.js` commits after every call that changes a
-file.** It commits only the `.prep/` files that call wrote, never anything else you have
-changed or staged. Every message starts `prep: `, for example
-`prep: #T1 Batch 2: F3–F4, G1 appended.`, so the commits are easy to find, squash or drop.
+`prep.js` leaves git alone unless you turn commits on. To do that everywhere, set `PREP_COMMIT` in
+`~/.claude/settings.json`:
+
+```json
+{ "env": { "PREP_COMMIT": "1" } }
+```
+
+Then, if the task folder is inside a git repo, it commits after every call that changes a file. It
+commits only the `.prep/` files that call wrote, never anything else you have changed or staged.
+Every message starts `prep: `, for example `prep: #T1 Batch 2: F3–F4, G1 appended.`, so the
+commits are easy to find, squash or drop.
 
 Those commits are the history of a ticket: `git log -p .prep/` shows what changed in each round,
 and `git checkout` undoes a bad one.
 
-To turn them off, create an empty file `.prep/no-commit` in the task folder. `prep.js` then
-writes the files and leaves git alone.
+To leave one task folder out, create an empty file `.prep/no-commit` in it.
 
 ## Installing the skills
 
