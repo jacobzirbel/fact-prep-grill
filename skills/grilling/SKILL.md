@@ -59,6 +59,7 @@ The script handles `pm` and `oos` answers itself. Record everything under `To re
 - `COMMENT`: if it adds something, a new fact; otherwise nothing.
 - `(not in facts.md)` or `? unparsed:`: the user's, in a shape the script can't place. Record it if the meaning is plain, otherwise ask.
 - Under `Not items, for you to handle:`: the rest of a chat reply. Something ruled out goes under `@oos` in a few words; a question sent to the PM goes under `@pm` as its number alone. Act on the rest if its meaning is plain, otherwise ask.
+- `PM reply unclear`: show it to the user as printed; they decide whether to ask the PM again or answer it themselves.
 - A question an earlier answer made moot: a fact saying why, ending in its number.
 
 Leave branches that depend on a question waiting on PM open; the PM's answer arrives later as an ordinary answer.

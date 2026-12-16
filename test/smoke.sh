@@ -289,4 +289,50 @@ EOF
 panel() { node "$tmp/panel.js" "$repo" "$1"; }
 check "panel: status under a note" 'open Q2 | pm Q1 | unconfirmed F1' "$(panel .prep/T5)"
 
+# 16. The PM's answers arrive through .prep/pm-inbox.md, which prep.js files.
+prep4() { "${cmd[@]}" "$@" .prep/T4; }
+prep4 > /dev/null <<'EOF'
+@facts
+- F1 One.
+@questions
+Q1 Who decides?
+-> Product
+Q2 Which limit?
+-> 5
+EOF
+prep4 --reply > /dev/null <<< $'Q1 pm\nQ2 pm'
+cat >> .prep/pm-inbox.md <<'EOF'
+SENT T4/Q1 2026-12-16 teams
+PM-ANSWER T4/Q1 (Dana (PM), teams, 2026-12-16): "Product, via the admin page"
+PM-ANSWER T4/Q9 (Dana, teams, 2026-12-16): "No such question"
+PM-ANSWER T4/Q2 Dana: five
+PM-UNCLEAR T4/Q2 (Dana, teams, 2026-12-16): "Which limit?"
+EOF
+before=$(cat .prep/*.md .prep/T4/*.md)
+expected='PM answer to Q1 filed. PM answer to Q9 not filed: Q9 is not in questions.md. PM answer not filed, wrong shape: PM-ANSWER T4/Q2 Dana: five.
+Open: none. Waiting on PM: Q1–Q2. Unconfirmed: F1. Next: F2, Q3, G1.
+To record:
+Q1 ANSWER: Product, via the admin page (PM: Dana (PM), teams, 2026-12-16)
+PM reply unclear, for the user (ask the PM again, or answer it yourself):
+Q2 Which limit? (PM: Dana, teams, 2026-12-16)'
+check "inbox: peek shows it all" "$expected" "$(prep4 --peek)"
+check "inbox: peek writes nothing" "$before" "$(cat .prep/*.md .prep/T4/*.md)"
+check "inbox: status matches peek" "$expected" "$(prep4 < /dev/null)"
+check "inbox: filed and seen lines marked, the rest left alone" 'SENT T4/Q1 2026-12-16 teams
+PM-ANSWER T4/Q1 (Dana (PM), teams, 2026-12-16): "Product, via the admin page" (used)
+PM-ANSWER T4/Q9 (Dana, teams, 2026-12-16): "No such question"
+PM-ANSWER T4/Q2 Dana: five
+PM-UNCLEAR T4/Q2 (Dana, teams, 2026-12-16): "Which limit?" (seen)' "$(cat .prep/pm-inbox.md)"
+grep -vE 'Q9|Q2 Dana' .prep/pm-inbox.md > "$tmp/inbox" && cat "$tmp/inbox" > .prep/pm-inbox.md
+out=$(prep4 <<< $'@facts\n- F2 Product decides, through the admin page. (Q1)')
+check "inbox: used line not filed again" 'Batch 2: F2 appended. Open: none. Waiting on PM: Q2. Unconfirmed: F1–F2. Next: F3, Q3, G1.' "$out"
+check "pm-questions: answered marked" '#T4 Q1 Who decides? [Product] (answered)
+#T4 Q2 Which limit? [5]' "$(grep '^#T4' .prep/pm-questions.md)"
+echo 'PM-UNCLEAR T4/Q2 (Dana, teams, 2026-12-17): "Hm?"' >> .prep/pm-inbox.md
+check "panel: an unclear reply with nothing to record" 'open  | pm Q2 | unconfirmed F1,F2
+PM reply unclear, for the user (ask the PM again, or answer it yourself):
+Q2 Hm? (PM: Dana, teams, 2026-12-17)' "$(panel .prep/T4)"
+prep4 < /dev/null > /dev/null
+check "inbox: commit says what was seen" 'prep: #T4 Unclear PM replies seen.' "$(git log -1 --format=%s)"
+
 if [[ $fail -eq 0 ]]; then echo "all passed"; else exit 1; fi

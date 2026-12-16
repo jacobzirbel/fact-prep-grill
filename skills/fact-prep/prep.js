@@ -66,7 +66,9 @@
 // A question is closed once a fact ends in (Qn) or (Gn), or it is logged in
 // out-of-scope.md. A fact is live until it is struck or out of scope.
 // pm-questions.md and out-of-scope.md live in .prep/, shared by the tickets
-// beside them.
+// beside them. A pm-questions.md line gets " (answered)" once its question
+// closes. PM-ANSWER lines in .prep/pm-inbox.md are filed as answers (see
+// applyInbox); PM-UNCLEAR lines print once, for the user, and get " (seen)".
 //
 //   prep.js --peek <task folder>/.prep/<ticket>
 // prints exactly what a call with no input would, without reading stdin,
@@ -260,10 +262,12 @@ function main(argv) {
   const grillFile = path.join(ticketDir, 'grilling.md');
   const pmFile = path.join(root, '.prep', 'pm-questions.md');
   const oosFile = path.join(root, '.prep', 'out-of-scope.md');
+  const inboxFile = path.join(root, '.prep', 'pm-inbox.md');
   const qfile = (p) => (p === 'Q' ? questionsFile : grillFile);
   const anyTicketFile = () => isFile(factsFile) || isFile(questionsFile) || isFile(grillFile);
 
   const touched = new Set();
+  const marked = []; // what a call that only marks lines did, for its commit message
   const out = [];
   const print = (s) => out.push(s + '\n');
 
@@ -492,6 +496,86 @@ function main(argv) {
   }
 
   /**
+   * This ticket's lines of one kind in .prep/pm-inbox.md without the mark yet:
+   *   <kind> <ticket>/Q3 (<who>, <where>, <date>): "<text>"
+   * as { i, raw, p, n, meta, text }, i being the line's index. A line in any
+   * other shape has only i and raw.
+   */
+  function inboxLines(kind, mark) {
+    const prefix = `${kind} ${ticket}/`;
+    const out = [];
+    fileLines(inboxFile).forEach((raw, i) => {
+      if (!raw.startsWith(prefix) || raw.endsWith(` ${mark}`)) return;
+      const m = /^([QG])([0-9]+) \((.*?)\):(.*)$/.exec(raw.slice(prefix.length));
+      const text = m ? m[4].trim().replace(/^"(.*)"$/, '$1').trim() : '';
+      out.push(text ? { i, raw, p: m[1], n: m[2], meta: m[3], text } : { i, raw });
+    });
+    return out;
+  }
+
+  /** Adds the mark to the inbox lines with these indexes. */
+  function markInbox(items, mark) {
+    if (!items.length) return;
+    const at = new Set(items.map((x) => x.i));
+    write(inboxFile, read(inboxFile).split('\n').map((l, i) => (at.has(i) ? `${l} ${mark}` : l)).join('\n'));
+    touched.add(inboxFile);
+  }
+
+  /**
+   * Files the PM's answers from .prep/pm-inbox.md, which another session
+   * appends to and never edits. A PM-ANSWER line fills its question's ANSWER
+   * line, if the question is waiting on PM and its answer is empty or "pm",
+   * and gets " (used)" added. One that can't be filed stays, and is named on
+   * every call until it's fixed. Returns what it did, as a sentence per item.
+   */
+  function applyInbox() {
+    const done = [];
+    const used = [];
+    for (const item of inboxLines('PM-ANSWER', '(used)')) {
+      const { p, n, meta, text } = item;
+      if (!p) { done.push(`PM answer not filed, wrong shape: ${item.raw}.`); continue; }
+      const id = `${p}${n}`;
+      const ans = new RegExp(`^ANSWER ${id}:[ \\t]*((pm|pm question)[.!]?)?[ \\t]*$`, 'i');
+      let why = '';
+      if (!questionInfo(p, n)) why = `${id} is not in ${path.basename(qfile(p))}`;
+      else if (closed(p, n)) why = `${id} is already answered or out of scope`;
+      else if (!logged(pmFile, p, n)) why = `${id} isn't waiting on PM`;
+      else if (!fileLines(qfile(p)).some((x) => ans.test(x))) why = `${id} already has an answer`;
+      if (why) { done.push(`PM answer to ${id} not filed: ${why}.`); continue; }
+      rewrite(qfile(p), (x) => (ans.test(x) ? `ANSWER ${id}: ${text} (PM: ${meta})` : x));
+      touched.add(qfile(p));
+      used.push(item);
+      done.push(`PM answer to ${id} filed.`);
+    }
+    markInbox(used, '(used)');
+    return done.join(' ');
+  }
+
+  /** Prints the PM-UNCLEAR lines, for the user, and marks them seen. */
+  function unclearReplies() {
+    const unclear = inboxLines('PM-UNCLEAR', '(seen)');
+    if (!unclear.length) return;
+    const lines = unclear.map((x) => (x.p ? `${x.p}${x.n} ${x.text} (PM: ${x.meta})` : x.raw));
+    print(`PM reply unclear, for the user (ask the PM again, or answer it yourself):\n${lines.join('\n')}`);
+    markInbox(unclear, '(seen)');
+    marked.push('Unclear PM replies seen.');
+  }
+
+  /** Adds " (answered)" to this ticket's lines in pm-questions.md once their question closes. */
+  function markPmAnswered() {
+    if (!isFile(pmFile)) return;
+    const re = new RegExp(`^#${escapeRe(ticket)} ([QG])([0-9]+)( |$)`);
+    const before = read(pmFile);
+    rewrite(pmFile, (l) => {
+      const m = re.exec(l);
+      return m && !l.endsWith(' (answered)') && closed(m[1], m[2]) ? `${l} (answered)` : l;
+    });
+    if (read(pmFile) === before) return;
+    touched.add(pmFile);
+    marked.push('PM questions marked answered.');
+  }
+
+  /**
    * Acts on the answers that need no model: "pm" logs the question to
    * pm-questions.md, "oos" closes it, and "CORRECTION Fn: out of scope" marks
    * the fact. Returns what it did, as a sentence per item.
@@ -535,6 +619,7 @@ function main(argv) {
       }
     }
     if (lines.length) print(`To record:\n${lines.join('\n')}`);
+    unclearReplies();
 
     if (peek) return;
     const seen = [...new Set(scan.comments)].sort(numeric);
@@ -547,6 +632,7 @@ function main(argv) {
       return l;
     });
     touched.add(factsFile);
+    marked.push('Comments seen.');
   }
 
   /**
@@ -571,7 +657,7 @@ function main(argv) {
   }
 
   // --peek does all a status call does, in memory, and writes none of it.
-  const finish = () => { if (!peek) commitFiles(); process.stdout.write(out.join('')); };
+  const finish = () => { if (!peek) { markPmAnswered(); commitFiles(); } process.stdout.write(out.join('')); };
 
   // ── Reply ──────────────────────────────────────────────────────────────────
   // The user's chat reply, written into the files as if they had typed it
@@ -581,7 +667,7 @@ function main(argv) {
     if (!anyTicketFile()) die(`nothing for ${ticket} yet; a reply needs facts or questions to answer`);
     replyNote = applyReply(input);
   }
-  const keywordNote = applyKeywords();
+  const keywordNote = [applyInbox(), applyKeywords()].filter(Boolean).join(' ');
 
   // ── Status only ────────────────────────────────────────────────────────────
   if (peek) {
@@ -600,7 +686,7 @@ function main(argv) {
     pending();
     if (replyNote.includes('\n')) print(replyNote.slice(replyNote.indexOf('\n') + 1));
     finish();
-    return commit(`#${ticket} ${did || 'Comments seen.'}`);
+    return commit(`#${ticket} ${did || marked.join(' ')}`);
   }
 
   /**

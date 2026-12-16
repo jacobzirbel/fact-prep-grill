@@ -15,6 +15,28 @@ All files for a ticket live in `<task folder>/.prep/<ticket>/`: `facts.md`, `que
 `grilling.md`. `.prep/pm-questions.md` and `.prep/out-of-scope.md` are shared by the tickets
 beside them.
 
+## PM questions
+
+`pm-questions.md` lists every question sent to the PM, across tickets. `prep.js` adds
+` (answered)` to a line once its question closes, so the lines without it are still waiting.
+
+A PM's answers can come back through `.prep/pm-inbox.md`. Another session, or you, appends lines
+to it, and `prep.js` picks them up on its next call for that ticket:
+
+```
+PM-ANSWER T4/Q1 (Dana, teams, 2026-12-16): "Product, via the admin page"
+PM-UNCLEAR T4/Q2 (Dana, teams, 2026-12-16): "Which limit?"
+```
+
+- **`PM-ANSWER`** goes into the question's `ANSWER` line, with `(PM: Dana, teams, 2026-12-16)`
+  after it, and the inbox line gets ` (used)`. The question must be waiting on PM, with its
+  answer still empty or `pm`. A line that can't be filed is named on every call until you fix it.
+- **`PM-UNCLEAR`** is a reply that doesn't settle the question. It prints once, under
+  `PM reply unclear`, and gets ` (seen)`. You decide whether to ask the PM again or answer it
+  yourself.
+
+Any other line is left alone.
+
 ## What it does to your git repo
 
 **If the task folder is inside a git repo, `prep.js` commits after every call that changes a

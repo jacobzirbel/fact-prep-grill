@@ -151,7 +151,8 @@ function peek(dir) {
         return;
       }
       const lines = stdout.replace(/\r/g, '').split('\n');
-      const at = lines.indexOf('To record:');
+      // An unclear PM reply follows what's to record, or stands alone.
+      const at = lines.findIndex((l) => l === 'To record:' || l.startsWith('PM reply unclear'));
       // A note on what the script did ("Q1 waiting on PM.") can come before the status line.
       const head = at >= 0 ? lines.slice(0, at) : lines;
       // "Next:" is for the model, which numbers new items; not for the status bar.
@@ -162,7 +163,7 @@ function peek(dir) {
         open: idsAfter(status, 'Open'),
         pm: idsAfter(status, 'Waiting on PM'),
         unconfirmed: idsAfter(status, 'Unconfirmed'),
-        toRecord: at >= 0 ? lines.slice(at + 1).filter((l) => l !== '') : [],
+        toRecord: at >= 0 ? lines.slice(at).filter((l) => l !== '' && l !== 'To record:') : [],
       });
     });
   });
