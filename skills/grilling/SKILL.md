@@ -19,7 +19,7 @@ A weaker model prepared facts.md, and the user reviewed it. Treat it as a draft 
 
 The **frontier** is every decision whose prerequisites are settled: what you can ask _now_ without guessing at answers you haven't heard. Ask the whole frontier in one round, then wait. Each answer pushes the frontier outward; recompute it and ask the next round. A question that depends on another one still open belongs to a later round.
 
-When a question needs a fact, ask the user. Don't look it up yourself, however quick the lookup seems. If a lookup would clearly beat asking, say what you'd look for and why, and let the user decide. When the user says where to look, dispatch a Sonnet sub-agent that returns only what the answer rests on: `file:line` and a short excerpt, never whole files. Ask nothing until it returns.
+When a question needs a fact, ask the user. Don't look it up yourself, however quick the lookup seems. Ask it as a grilling question: what you need, the decision it unblocks, where to look if you know, what you'd assume meanwhile and what changes if that's wrong. Options: A) the user checks, B) a Sonnet lookup, C) skip and keep the assumption; recommend one. When the user picks B, dispatch a Sonnet sub-agent that returns only what the answer rests on: `file:line` and a short excerpt, never whole files. Ask nothing that depends on it until it returns.
 
 ## Writing
 
