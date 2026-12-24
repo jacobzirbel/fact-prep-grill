@@ -96,12 +96,13 @@ async function refresh() {
 }
 
 async function review() {
-  let d = ticketInView();
+  // With the panel in front there may be no ticket file left in view.
+  let d = ticketInView() || (panel?.active ? dir : null);
   if (!d) d = await pick();
   if (!d) return;
   if (d !== dir) { dir = d; tab = 'facts'; pos.facts = pos.questions = null; }
   if (!panel) {
-    panel = vscode.window.createWebviewPanel('factPrep', 'Prep', vscode.ViewColumn.Beside,
+    panel = vscode.window.createWebviewPanel('factPrep', 'Prep', vscode.ViewColumn.Active,
       { enableScripts: true, retainContextWhenHidden: true });
     nonce = crypto.randomBytes(16).toString('hex');
     shown = null;
