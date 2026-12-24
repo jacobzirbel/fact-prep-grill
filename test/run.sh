@@ -1,0 +1,251 @@
+#!/usr/bin/env bash
+# Tests for the prep command that need no model and cost nothing.
+#
+#   bash test/run.sh
+#
+# First with claude missing from the PATH, so a run that tried to call it would
+# fail. Then with a stand-in for claude, to check what the command passes on,
+# reports and remembers. test/run-real.sh covers the real claude.
+set -uo pipefail
+unset PREP_COMMIT
+
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+node=$(command -v node)
+tmp=$(cd "$(mktemp -d)" && pwd -P)
+trap 'rm -rf "$tmp"' EXIT
+cd "$tmp"
+bare=/usr/bin:/bin
+if PATH=$bare command -v claude > /dev/null; then echo "claude is in $bare; can't hide it"; exit 1; fi
+
+fail=0
+check() { # check <label> <expected> <actual>
+  if [[ $2 == "$3" ]]; then echo "ok   $1"; else
+    fail=1; printf 'FAIL %s\n--- expected\n%s\n--- actual\n%s\n---\n' "$1" "$2" "$3"
+  fi
+}
+has() { # has <label> <expected part> <actual>
+  if [[ $3 == *"$2"* ]]; then echo "ok   $1"; else
+    fail=1; printf 'FAIL %s\n--- expected to contain\n%s\n--- actual\n%s\n---\n' "$1" "$2" "$3"
+  fi
+}
+path=$bare
+raw() { PATH=$path "$node" "$repo/skills/fact-prep/prep-run.js" "$@" 2>&1; echo "exit $?"; }
+prep() { raw "$@" < /dev/null; }
+script() { "$node" "$repo/skills/fact-prep/prep.js" "$@"; }
+sub() { sed "$1" "$2" > "$tmp/sub.out" && cat "$tmp/sub.out" > "$2"; }
+missing='claude is not on the PATH'
+
+# ── No claude ────────────────────────────────────────────────────────────────
+has "unknown flag" $'unknown flag --verify\nusage: claude-fact-prep [folder]' "$(prep t --verify)"
+has "--model without a name" '--model needs a name' "$(prep t --model)"
+has "--fresh with --resume" 'pick one' "$(prep t --fresh --resume)"
+has "two folders" 'one topic folder at a time' "$(prep a b)"
+has "help" 'exit 0' "$(prep --help)"
+out=$(prep nowhere)
+has "no context.md: says how to start" 'write what it is about in <folder>/context.md' "$out"
+has "no context.md: exits 1" 'exit 1' "$out"
+check "no context.md: creates nothing" '' "$(ls -A)"
+
+out=$(echo 'Retry uploads.' | raw new)
+has "piped text saved" 'Saved the piped text as context.md.' "$out"
+has "a new topic does need claude" "$missing" "$out"
+check "context.md" 'Retry uploads.' "$(cat new/context.md)"
+check "a missing claude isn't an interruption" 'no' "$([[ -e new/.prep-state.json ]] && echo yes || echo no)"
+out=$(echo 'Other text.' | raw new)
+has "piped text never replaces context.md" 'already exists, so the piped text was not saved' "$out"
+check "context.md unchanged" 'Retry uploads.' "$(cat new/context.md)"
+
+mkdir t; echo 'About retries.' > t/context.md
+script t > /dev/null <<'EOF'
+@facts
+- F1 One.
+@questions
+Q1 Who decides?
+-> Product
+Q2 Which limit?
+-> 5
+EOF
+before=$(cat t/*.md)
+check "nothing new" 'Open: Q1–Q2. Unconfirmed: F1.
+Nothing new to send.
+exit 0' "$(prep t)"
+check "nothing new: from inside the folder" 'Open: Q1–Q2. Unconfirmed: F1.
+Nothing new to send.
+exit 0' "$(cd t && prep)"
+check "nothing new: files unchanged" "$before" "$(cat t/*.md)"
+out=$(prep t --grill)
+has "--grill without a terminal: lists what's open" 'Open: Q1–Q2. Unconfirmed: F1' "$out"
+has "--grill without a terminal: says to drop the pipe" 'Run it again without the pipe' "$out"
+if command -v python3 > /dev/null; then
+  cat > askpty.py <<'EOF'
+import os, pty, sys
+sent = [False]
+def read(fd):
+    data = os.read(fd, 1024)
+    if b'[y/n]' in data and not sent[0]:
+        sent[0] = True
+        os.write(fd, sys.argv[1].encode() + b'\n')
+    return data
+sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[2:], read)) if hasattr(os, 'waitstatus_to_exitcode') else pty.spawn(sys.argv[2:], read) >> 8)
+EOF
+  tty() { local a=$1; shift; PATH=$path "$py" askpty.py "$a" "$node" "$repo/skills/fact-prep/prep-run.js" "$@" < /dev/null; echo "exit $?"; }
+  py=$(command -v python3)
+  out=$(tty n t --grill)
+  has "n at the warning" 'Grilling not started.' "$out"
+  has "n at the warning exits 0" 'exit 0' "$out"
+  has "y goes on to claude" "$missing" "$(tty y t --grill)"
+else
+  echo "skip the y/n warning (needs python3)"
+fi
+
+sub 's/^ANSWER Q1:$/ANSWER Q1: pm/' t/questions.md
+check "pm needs no model" 'Q1 waiting on PM.
+Open: Q2. Waiting on PM: Q1. Unconfirmed: F1.
+Nothing new to send.
+exit 0' "$(prep t)"
+check "pm is written down" '#t Q1 Who decides? [Product]' "$(cat pm-questions.md)"
+sub 's/^ANSWER Q2:$/ANSWER Q2: 7/' t/questions.md
+has "a new answer does need claude" "$missing" "$(prep t)"
+
+mkdir done; script done > /dev/null <<< $'@facts\n- F1 One.'
+sub 's/- \[ \]/- [x]/' done/facts.md
+has "fact-prep finished" 'Next: claude-fact-prep --grill' "$(prep done)"
+printf '### Batch 2\n' > done/grilling.md
+has "grilling finished" 'Next: run the verify skill' "$(prep done)"
+has "--grill changes nothing once grilling started" 'Next: run the verify skill' "$(prep done --grill)"
+sub 's/^ANSWER Q2: 7$/ANSWER Q2: 8/' t/questions.md
+for f in verify.md spec.md; do
+  cp -R t "v-$f"; echo x > "v-$f/$f"
+  out=$(prep "v-$f")
+  has "$f: verify has started" "Verify has started ($f exists)" "$out"
+  has "$f: never calls claude" 'exit 0' "$out"
+done
+mkdir broken; echo x > broken/context.md; echo '{' > broken/.prep-state.json
+has "a broken state file is named" "broken/.prep-state.json can't be read" "$(prep broken)"
+sleep 30 & other=$!
+printf '{"host":"%s","pid":%s,"child":0}' "$("$node" -p 'os.hostname()')" "$other" > t/.prep-run.lock
+has "another run is going" 'Another run of t is still going' "$(prep t)"
+kill $other; wait $other 2> /dev/null
+has "a dead run's lock is taken over" "$missing" "$(prep t)"
+check "the lock is released" 'no' "$([[ -e t/.prep-run.lock ]] && echo yes || echo no)"
+
+# ── A stand-in for claude ────────────────────────────────────────────────────
+# Logs its arguments and prompt, then plays $tmp/play.js.
+mkdir bin temp; export TMPDIR=$tmp/temp
+cat > bin/claude <<EOF
+#!$node
+const fs = require('fs');
+const a = process.argv.slice(2);
+const at = (f) => (a.includes(f) ? a[a.indexOf(f) + 1] : '');
+const settings = JSON.parse(fs.readFileSync(at('--settings'), 'utf8'));
+fs.writeFileSync('$tmp/call.json', JSON.stringify({ a, settings, prompt: fs.readFileSync(0, 'utf8') }));
+const say = (o) => console.log(JSON.stringify(o));
+const ran = () => { tool('p', 'Bash', { command: 'node /x/prep.js /x < /dev/null' }); say({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'p', content: 'Open: none.' }] } }); };
+const result = (cost, extra = {}) => say({ type: 'result', subtype: 'success', is_error: false, total_cost_usd: cost,
+  permission_denials: [], structured_output: { more_questions: false, warnings: [] }, ...extra });
+const tool = (id, name, input) => say({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input }] } });
+if (!fs.existsSync('$tmp/norun')) ran();
+eval(fs.readFileSync('$tmp/play.js', 'utf8'));
+EOF
+chmod +x bin/claude
+path=$tmp/bin:$bare
+mkdir home home/.claude
+echo '{"permissions":{"allow":["Bash(touch:*)"],"deny":["Read(~/.ssh/**)"]},"env":{"A":"1"},"hooks":{"x":1}}' > home/.claude/settings.json
+for s in grill-with-docs domain-modeling; do mkdir -p "home/.claude/skills/$s"; echo x > "home/.claude/skills/$s/SKILL.md"; done
+export HOME=$tmp/home
+call() { "$node" -e "const c = require('$tmp/call.json'); const at = (f) => c.a[c.a.indexOf(f) + 1]; console.log($1)"; }
+state() { "$node" -e "const s = require('$tmp/$1/.prep-state.json'); console.log($2)"; }
+
+cat > play.js <<EOF
+tool('1', 'Read', { file_path: process.cwd() + '/src/a.ts', offset: 10 });
+tool('2', 'Bash', { command: 'touch x' });
+say({ type: 'system', subtype: 'permission_denied', tool_use_id: '2', tool_name: 'Bash' });
+tool('3', 'Bash', { command: "node $repo/skills/fact-prep/prep.js /x <<'EOF'\n@facts\n- F1 One.\nEOF" });
+tool('4', 'StructuredOutput', {});
+require('child_process').execFileSync(process.execPath, ['$repo/skills/fact-prep/prep.js', '$tmp/new'], { input: '@facts\n- F1 One.\n@questions\nQ1 Why?\n-> none\n' });
+result(0.02, { permission_denials: [{ tool_name: 'Bash', tool_use_id: '2', tool_input: { command: 'touch x' } }],
+  structured_output: { more_questions: true, warnings: [{ kind: 'contradiction', text: 'Q1 and Q2 disagree.' }] } });
+EOF
+check "a first round" 'Fact-prep, haiku, new session
+  prep.js status
+  Read src/a.ts:10
+  Run touch x
+  Refused: Run touch x
+  prep.js @facts
+
+Warning (contradiction): Q1 and Q2 disagree.
+Open: Q1. Unconfirmed: F1.
+If you accept every recommendation: more questions would follow.
+Estimated cost: $0.020 this run, $0.020 for the topic
+exit 0' "$(prep new)"
+has "prompt: skill and mode" '/fact-prep:fact-prep Headless run.' "$(call c.prompt)"
+has "prompt: topic folder" "Topic folder: $tmp/new" "$(call c.prompt)"
+check "settings: only deny rules and sign-in carry over" '{"disableBundledSkills":true,"env":{"A":"1"},"permissions":{"deny":["Read(~/.ssh/**)"]}}' "$(call 'JSON.stringify(c.settings)')"
+check "settings: no source is loaded" '[""]' "$(call "JSON.stringify([at('--setting-sources')])")"
+check "tools: fact-prep" 'Read,Grep,Glob,Bash,Skill' "$(call "at('--tools')")"
+check "no temp settings left" '0' "$(ls "$TMPDIR" | wc -l | tr -d ' ')"
+
+# An answer the model can't record isn't sent twice; one typed meanwhile is.
+sub 's/^ANSWER Q1:$/ANSWER Q1: yes/' new/questions.md
+cat > play.js <<EOF
+fs.appendFileSync('$tmp/new/facts.md', 'CORRECTION F1: typed meanwhile\n');
+result(0.01, { structured_output: { more_questions: false, warnings: [{ kind: 'unplaced', text: 'Q1 has no recommendation to accept.' }] } });
+EOF
+out=$(prep new)
+has "a second fact-prep round is fresh" 'Fact-prep, haiku, new session' "$out"
+has "cost adds up" '$0.010 this run, $0.030 for the topic' "$out"
+echo 'result(0.01)' > play.js
+has "a skipped line is reported" "the model didn't say why" "$(prep new)"
+echo "result(0.01, { structured_output: { more_questions: false, warnings: [{ kind: 'unplaced', text: 'Q1 is unclear.' }] } })" > play.js
+has "an answer typed during a run is sent next" 'new session' "$(prep new)"
+out=$(prep new)
+has "a line that can't be recorded isn't sent again" 'Already sent' "$out"
+has "and costs nothing" 'Nothing new to send.' "$out"
+
+# Interrupted, resumed, gone. A resumed session reports its running total.
+script new > /dev/null <<< $'@facts\n- F2 Two. (Q1) (replaces F1)'
+sub 's/- \[ \] \*\*F2/- [x] **F2/' new/facts.md
+echo "say({ type: 'result', subtype: 'error', is_error: true, total_cost_usd: 0.05, result: 'API is down', errors: [] }); process.exitCode = 1;" > play.js
+out=$(prep new --grill --model opus)
+has "nothing open: grilling starts without asking" 'Grilling, opus, new session' "$out"
+has "a failed run shows its error" 'API is down' "$out"
+has "a failed run says what to do" 'Run the same command again' "$out"
+has "a failed run counts its cost" '$0.050 this run, $0.10 for the topic' "$out"
+has "a failed run exits 1" 'exit 1' "$out"
+id=$(state new s.sessions.grilling.id)
+check "tools: grilling" 'Read,Grep,Glob,Bash,Skill,Task' "$(call "at('--tools')")"
+echo "result(0.08)" > play.js
+out=$(prep new)
+has "the next run picks it up" 'The last grilling round was interrupted; picking it up.' "$out"
+has "the model is remembered" 'Grilling, opus, resumed session' "$out"
+has "only the difference is added" '$0.030 this run, $0.13 for the topic' "$out"
+check "same session" "$id" "$(call "at('--resume')")"
+echo 'COMMENT F2: why?' >> new/facts.md
+echo "console.error('No conversation found with session ID: x'); process.exitCode = 1;" > play.js
+out=$(prep new)
+has "a missing session says so" "can't be resumed" "$out"
+has "a missing session points to --fresh" '--fresh' "$out"
+check "a missing session isn't an interruption" 'null' "$(state new s.round)"
+echo "result(0.01)" > play.js
+has "--fresh overrides resuming" 'Grilling, opus, new session' "$(prep new --fresh --docs)"
+has "--docs: the skill" '/grill-with-docs:grill-with-docs Headless run.' "$(call c.prompt)"
+has "--docs: edits allowed" 'Edit(**/CONTEXT.md)' "$(call "c.a.join(' ')")"
+echo "result(0.01, { structured_output: { more_questions: 'maybe' } })" > play.js
+echo 'COMMENT F2: and how?' >> new/facts.md
+has "a malformed result is an error" 'without the result this command asks for' "$(prep new)"
+echo "result(0.01)" > play.js
+echo 'COMMENT F2: again?' >> new/facts.md; touch norun
+prep new --fresh > /dev/null
+out=$(prep new)
+has "a round that never ran prep.js fails" 'without running prep.js' "$out"
+has "and is picked up again" 'interrupted; picking it up' "$out"
+rm norun
+has "--fresh after an interruption warns about comments" 'shows each comment once' "$(prep new --fresh)"
+
+# ── Windows' command script ──────────────────────────────────────────────────
+mkdir -p "win/node_modules/@anthropic-ai/claude-code"; touch "win/node_modules/@anthropic-ai/claude-code/cli.js" win/node.exe
+printf '@ECHO off\r\nIF EXIST "%%dp0%%\\node.exe" (\r\n  SET "_prog=%%dp0%%\\node.exe"\r\n)\r\n"%%_prog%%"  "%%dp0%%\\node_modules\\@anthropic-ai\\claude-code\\cli.js" %%*\r\n' > win/claude.cmd
+check "claude.cmd: runs what it points to" "$tmp/win/node_modules/@anthropic-ai/claude-code/cli.js" \
+  "$("$node" -p "require('$repo/skills/fact-prep/prep-run.js').findClaude({ Path: '$tmp/win' }, 'win32').args[0]")"
+
+if [[ $fail -eq 0 ]]; then echo "all passed"; else exit 1; fi
