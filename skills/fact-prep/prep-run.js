@@ -448,6 +448,55 @@ function readResult(result) {
   return r.warnings.every((w) => w && WARNINGS[w.kind] && typeof w.text === 'string') ? r : null;
 }
 
+/** Every ANSWER block in the topic's question files: id -> text, '' when it's empty. */
+function answerBlocks(dir) {
+  const blocks = new Map();
+  for (const name of ['questions.md', 'grilling.md', 'verify.md']) {
+    const file = path.join(dir, name);
+    if (!isFile(file)) continue;
+    let id = '';
+    for (const l of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+      const m = /^ANSWER ([QGV][0-9]+):(.*)$/.exec(l);
+      if (m) { id = m[1]; blocks.set(id, m[2].trim()); }
+      else if (l.startsWith('❓ ') || /^---[ \t]*$/.test(l) || l.startsWith('### ')) id = '';
+      else if (id && l.trim()) blocks.set(id, `${blocks.get(id)}\n${l.trim()}`.trim());
+    }
+  }
+  return blocks;
+}
+
+/** The facts that close a question, by number. For a replaced fact, the one that replaced it. */
+function closedBy(dir, id) {
+  const file = path.join(dir, 'facts.md');
+  const facts = new Map();
+  for (const l of isFile(file) ? fs.readFileSync(file, 'utf8').split(/\r?\n/) : []) {
+    const m = /^- \[[ xX]\] (?:~~)?\*\*(F[0-9]+)\*\* /.exec(l);
+    if (m) facts.set(m[1], l);
+  }
+  const current = (f) => {
+    const by = /~~ replaced by (F[0-9]+)$/.exec(facts.get(f) || '');
+    return by ? current(by[1]) : f;
+  };
+  return [...new Set([...facts.keys()].filter((f) => facts.get(f).includes(`(${id})`)).map(current))];
+}
+
+/**
+ * Names the answers the user changed while the model was working, on questions
+ * a fact now closes: prep.js no longer lists those, so nobody would act on them.
+ */
+function reportChangedAnswers(dir, given) {
+  const now = answerBlocks(dir);
+  const oos = path.join(dir, 'out-of-scope.md');
+  const ruledOut = isFile(oos) ? fs.readFileSync(oos, 'utf8').split(/\r?\n/) : [];
+  for (const id of new Set([...given.keys(), ...now.keys()])) {
+    if ((given.get(id) || '') === (now.get(id) || '')) continue;
+    if (ruledOut.some((l) => `${l} `.startsWith(`#${path.basename(dir)} ${id} `))) continue;
+    const facts = closedBy(dir, id);
+    if (!facts.length) continue;
+    say(`You changed the answer to ${id} during this round, but ${facts.join(' and ')} already closed it and may rest on the old answer. If so, correct ${facts.join(' or ')}.`);
+  }
+}
+
 /** Calls the model once and reports. kind: 'new', 'answers' or 'interrupted'. */
 async function round(ctx, { stage, resume, kind, docs, before }) {
   const { dir, state, run } = ctx;
@@ -460,6 +509,12 @@ async function round(ctx, { stage, resume, kind, docs, before }) {
   const settingsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prep-'));
   const settingsFile = path.join(settingsDir, 'settings.json');
   let done;
+  const given = answerBlocks(dir);
+  // prep.js files a PM's answer during the round; the user didn't change that one.
+  for (const l of before.record) {
+    const m = /^([QGV][0-9]+) ANSWER: (.* \(PM: .*\))$/.exec(l);
+    if (m) given.set(m[1], m[2]);
+  }
   const undo = JSON.stringify(state);
   try {
     fs.writeFileSync(settingsFile, JSON.stringify(settings()), { mode: 0o600 });
@@ -498,7 +553,9 @@ async function round(ctx, { stage, resume, kind, docs, before }) {
   const cost = () => say(`Estimated cost: ${spent === null ? 'unknown for this round' : `${dollars(spent)} this round`}, ${dollars(state.cost)} for the topic`);
 
   const answer = readResult(result);
-  if (stopped || code !== 0 || !result || result.is_error || !answer || !recorded) {
+  const failed = stopped || code !== 0 || !result || result.is_error || !answer || !recorded;
+  if (failed) {
+    reportChangedAnswers(dir, given);
     cost();
     const why = stopped ? 'Stopped.'
       : result && result.is_error ? String(result.result || errors.join('\n') || result.subtype)
@@ -526,6 +583,7 @@ async function round(ctx, { stage, resume, kind, docs, before }) {
   say('');
   for (const w of answer.warnings) say(`Warning (${WARNINGS[w.kind]}): ${w.text}`);
   report(after);
+  reportChangedAnswers(dir, given);
   if (left.length && !answer.warnings.length) {
     say('Not recorded, and the model didn\'t say why; it goes out again with the next round:');
     for (const l of left) say(`  ${l}`);

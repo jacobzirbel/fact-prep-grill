@@ -272,6 +272,37 @@ rm -rf draft; mkdir draft; echo x > draft/context.md
 play '@questions\nQ1 Who decides?\n-> Product\n' false
 has "no drafts: says a round is needed" 'Recording your answers still takes a model round.' "$(prep draft)"
 
+# ── Answers changed during a round ───────────────────────────────────────────
+mkdir mid; script mid > /dev/null <<'EOF'
+@questions
+Q1 Which limit?
+-> 5
+Q2 Who decides?
+-> Product
+Q3 Which colour?
+-> Red
+Q4 Which size?
+-> Small
+Q5 Which day?
+-> Monday
+EOF
+script --reply mid > /dev/null <<< $'Q1 yes\nQ2 yes\nQ3 yes\nQ5 pm'
+echo 'PM-ANSWER mid/Q5 (Dana, teams, 2026-12-16): "Friday"' > pm-inbox.md
+cat > play.js <<EOF
+const prepjs = (input) => require('child_process').execFileSync(process.execPath, ['$repo/skills/fact-prep/prep.js', '$tmp/mid'], { input });
+prepjs('');
+const f = '$tmp/mid/questions.md';
+fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace('ANSWER Q1: yes', 'ANSWER Q1: 7\\nat most')
+  .replace('ANSWER Q3: yes', 'ANSWER Q3: Blue').replace('ANSWER Q4:', 'ANSWER Q4: Large'));
+prepjs('@facts\\n- F1 The limit is 5. (Q1)\\n- F2 Product decides. (Q2)\\n- F3 On Friday. (Q5)\\n@oos\\nQ3\\n');
+result(0.01);
+EOF
+out=$(prep mid)
+check "an answer changed mid-round is named, with its fact" \
+  'You changed the answer to Q1 during this round, but F1 already closed it and may rest on the old answer. If so, correct F1.' "$(grep '^You changed' <<< "$out")"
+check "one that is still open just goes out next" 'Q4 ANSWER: Large' "$(script --peek mid | grep '^Q')"
+rm pm-inbox.md
+
 # ── Waiting between rounds ───────────────────────────────────────────────────
 if command -v python3 > /dev/null; then
   mkdir wait; echo 'About waiting.' > wait/context.md
