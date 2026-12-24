@@ -1,27 +1,111 @@
 # fact-prep-grill
 
-A cheap model lays out the facts and open questions for a ticket; you read every line; an
-expensive model grills you on the gaps in a fresh session.
+Prepares a topic for building, from the VS Code terminal. A cheap model lays out the facts and
+open questions; you read every line; a better model grills you on the gaps; a strong one checks
+the facts against the code and writes the spec.
 
-- `skills/fact-prep/` — the fact-prep skill (run it on Haiku) and `prep.js`, the only write path
-  for both skills
-- `skills/grilling/` — grilling (run it on Opus). Starts from `facts.md` when fact-prep built one
-- `test/smoke.sh` — runs `prep.js` through one ticket and checks every line it prints
+- `skills/fact-prep/` — the fact-prep skill, `prep.js`, the only write path for the topic files,
+  and `prep-run.js`, the `claude-fact-prep` command
+- `skills/grilling/` — grilling. Starts from `facts.md` when fact-prep built one
+- `skills/verify/` — verify, which you run by hand on Opus
+- `test/` — tests for `prep.js` and the command (see [Tests](#tests))
 - `extension/` — VS Code editor for the files: one fact or question on screen at a time
 - `deploy.sh` — packages and installs the extension, then checks the installed skills match
   this repo (it doesn't copy them)
 
-All files for a ticket live in `<task folder>/.prep/<ticket>/`: `facts.md`, `questions.md`,
-`grilling.md`. `.prep/pm-questions.md` and `.prep/out-of-scope.md` are shared by the tickets
-beside them.
+## The command
+
+Write what the topic is about in `context.md`, with paths to anything worth reading, and run
+`claude-fact-prep` on its folder. Or pipe the text in, which saves it as `context.md`:
+
+```bash
+echo "Raise the upload retry limit. See docs/uploads.md" | claude-fact-prep topics/retry-limit
+```
+
+Read and answer in the Prep panel, then run the same command again: `claude-fact-prep topics/retry-limit`.
+Each run works out what the topic needs next, does that, and stops. A run with nothing new to
+send lists what is open and costs nothing. If a run fails or the terminal closes, the same
+command picks up where it was.
+
+| Argument | Meaning |
+| --- | --- |
+| `[folder]` | The topic folder. Defaults to the current folder. |
+| `--grill` | Start grilling. Asks y/n first if anything is open or unconfirmed. |
+| `--fresh` | Start a new session for this run. |
+| `--resume` | Resume the stage's last session for this run. |
+| `--model <name>` | Use this model for the stage, now and in later runs. |
+| `--docs` | Let grilling also update `CONTEXT.md` and `docs/adr/`, through `grill-with-docs`. |
+
+Fact-prep runs on Haiku in a new session each round. Grilling runs on Sonnet and resumes its
+session. The folder you run the first command from becomes the topic's working folder: the model
+starts there on every run, and paths in `context.md` are relative to it.
+
+The cost shown is Claude Code's own estimate. A run that is killed reports none; if its session is
+resumed, its cost is counted then.
+
+**What the model may do:** read and search files, run `prep.js`, and in grilling start a Sonnet
+lookup. Anything else is refused, with one line saying what. Your own settings are left out of these
+runs, so your `allow` rules don't widen the list; your `deny` rules, `env` and sign-in settings
+still apply.
+
+### Calling it `claude-fact-prep`
+
+In zsh, add to `~/.zshrc`:
+
+```bash
+claude-fact-prep() { node ~/.claude/skills/fact-prep/prep-run.js "$@"; }
+```
+
+In PowerShell, add to the file `$PROFILE` names:
+
+```powershell
+function claude-fact-prep {
+  $script = "$HOME/.claude/skills/fact-prep/prep-run.js"
+  if ($MyInvocation.ExpectingInput) { $input | node $script @args } else { node $script @args }
+}
+```
+
+## Verify
+
+When grilling has nothing left to ask, open a new Opus session and run the `verify` skill on the
+topic folder. It checks every fact against the code, asks about the problems as V questions in the
+panel, and writes `spec.md` assuming its own recommendations. Parts of the spec that depend on a
+question carry its number, like `(V3)`. Answer, then tell the same session: it records the
+answers, edits the parts that change and removes the tags. A spec without tags is final.
+
+Once `verify.md` or `spec.md` exists, `claude-fact-prep` only shows the status.
+
+## Folders
+
+A topic is any folder, and its name is the folder's name:
+
+```
+<any folder>/
+  pm-questions.md     shared by the topics in this folder
+  pm-inbox.md
+  my-topic/
+    context.md        what you want, and paths to anything to read
+    facts.md
+    questions.md      Q, from fact-prep
+    grilling.md       G, from grilling
+    verify.md         V, from verify
+    out-of-scope.md
+    spec.md
+    .prep-state.json  written only by the command
+```
+
+Existing `.prep/<ticket>` folders keep working as they are, with one change: `out-of-scope.md` used
+to be shared in `.prep/` and now lives in each topic. Copy the lines starting `#<ticket> ` from
+`.prep/out-of-scope.md` into `.prep/<ticket>/out-of-scope.md`, unchanged. Until you do, questions
+ruled out there show as open again.
 
 ## PM questions
 
-`pm-questions.md` lists every question sent to the PM, across tickets. `prep.js` adds
+`pm-questions.md` lists every question sent to the PM, across topics. `prep.js` adds
 ` (answered)` to a line once its question closes, so the lines without it are still waiting.
 
-A PM's answers can come back through `.prep/pm-inbox.md`. Another session, or you, appends lines
-to it, and `prep.js` picks them up on its next call for that ticket:
+A PM's answers can come back through `pm-inbox.md`, beside it. Another session, or you, appends lines
+to it, and `prep.js` picks them up on its next call for that topic:
 
 ```
 PM-ANSWER T4/Q1 (Dana, teams, 2026-12-16): "Product, via the admin page"
@@ -39,30 +123,30 @@ Any other line is left alone.
 
 ## What it does to your git repo
 
-**If the task folder is inside a git repo, `prep.js` commits after every call that changes a
-file.** It commits only the `.prep/` files that call wrote, never anything else you have
-changed or staged. Every message starts `prep: `, for example
+**With `PREP_COMMIT=1` set, `prep.js` commits after every call that changes a file, if the topic
+folder is inside a git repo.** It is off by default. It commits only the files that call wrote,
+never anything else you have changed or staged. Every message starts `prep: `, for example
 `prep: #T1 Batch 2: F3–F4, G1 appended.`, so the commits are easy to find, squash or drop.
 
-Those commits are the history of a ticket: `git log -p .prep/` shows what changed in each round,
+Those commits are the history of a topic: `git log -p <topic folder>` shows what changed in each round,
 and `git checkout` undoes a bad one.
 
-To turn them off, create an empty file `.prep/no-commit` in the task folder. `prep.js` then
-writes the files and leaves git alone.
+To turn them off for some topics, create an empty file `no-commit` in the folder above them.
+`prep.js` then writes the files and leaves git alone.
 
 ## Installing the skills
 
-This repo doesn't place the skills. Copy `skills/fact-prep/` and `skills/grilling/` into your
-skills folder however you manage skills. Two things the skills assume:
+This repo doesn't place the skills. Copy `skills/fact-prep/`, `skills/grilling/` and
+`skills/verify/` into your skills folder however you manage skills. Two things the skills assume:
 
-- **`prep.js` sits at `~/.claude/skills/fact-prep/prep.js`.** Both skills call it at that path.
-  If you put it elsewhere, change the path in both `SKILL.md` files.
+- **`prep.js` sits at `~/.claude/skills/fact-prep/prep.js`.** The skills call it at that path.
+  If you put it elsewhere, change the path in the `SKILL.md` files.
 - **`grilling` replaces Matt Pocock's `grilling`.** Same name on purpose, so `grill-with-docs`
   and `wayfinder` reach it. Without a `facts.md` it grills from the conversation, as his does.
 
-`prep.js` needs Node 18+ and nothing else.
+`prep.js` needs Node 18+ and nothing else. The command also needs `claude` on the PATH, logged in.
 
-To let the skills call the script without a prompt, add to `permissions.allow` in
+To let the skills call the script without a prompt in your own sessions, add to `permissions.allow` in
 `~/.claude/settings.json`:
 
 ```
@@ -71,17 +155,25 @@ To let the skills call the script without a prompt, add to `permissions.allow` i
 
 `prep.js` reads files with either line ending and always writes LF.
 
-## Smoke test
+## Tests
 
-From the repo root, in bash (macOS's own and Git Bash work; the test needs it, `prep.js` doesn't):
+From the repo root, in bash (macOS's own and Git Bash work; the tests need it, the scripts don't):
 
 ```bash
 bash test/smoke.sh
 ```
 
-To test another build of the script, pass the command: `bash test/smoke.sh node path/to/prep.js`.
+```bash
+bash test/run.sh
+```
 
-It prints `ok` or `FAIL` per check, then `all passed`.
+`smoke.sh` tests `prep.js`, and `run.sh` the command, without calling a model. To test another
+build of `prep.js`, pass the command: `bash test/smoke.sh node path/to/prep.js`.
+
+`test/run-real.sh` tests the command with the real `claude`. It costs a few cents and takes about a
+minute; nothing runs it for you.
+
+Each prints `ok` or `FAIL` per check, then `all passed`.
 
 ## Answering
 
@@ -102,11 +194,12 @@ Q3 pm               Q3 goes to the PM
 Q3 oos              Q3 is out of scope
 ```
 
-G questions work like Q. Lines that don't start with a number go to the model as they are.
+G and V questions work like Q. Lines that don't start with a number go to the model as they are.
 
 **In the files:**
 
-- `ANSWER Q6: <text>` under the question, in `questions.md` (`ANSWER G6:` in `grilling.md`)
+- `ANSWER Q6: <text>` under the question, in `questions.md` (`ANSWER G6:` in `grilling.md`,
+  `ANSWER V6:` in `verify.md`)
 - tick a fact you agree with: `- [x] **F5** ...`
 - `CORRECTION F5: <text>` in `facts.md`, for a fact that's wrong
 - `COMMENT F5: <text>` in `facts.md`, on a ticked fact
@@ -114,7 +207,7 @@ G questions work like Q. Lines that don't start with a number go to the model as
 If a comment asks something, the model answers under the fact as `REPLY F5: <text>` rather than
 adding another fact.
 
-Then tell the model you answered in the files. `prep.js` lists what isn't recorded yet under
+Then run `claude-fact-prep` again, or in a session of your own tell the model you answered. `prep.js` lists what isn't recorded yet under
 `To record:`.
 
 A question can come with no recommendation (`➡️ No recommendation`) when the model has too

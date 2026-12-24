@@ -1,0 +1,59 @@
+# fact-prep-grill
+
+Prepares a topic for building: models lay out what is known, ask about the rest and check the result, while the user decides everything that counts as settled.
+
+## Language
+
+### The record
+
+**Topic**:
+The piece of work being prepared. Everything recorded belongs to exactly one topic, whether or not a ticket exists for it.
+_Avoid_: Ticket, task, issue
+
+**Fact**:
+A statement about the topic that the user has confirmed or is being asked to confirm. A fact changes only through the user.
+_Avoid_: Finding, note, assumption
+
+**Question**:
+A decision put to the user, with the options and usually a recommendation. Its number shows which stage asked it: Q for fact-prep, G for grilling, V for verify.
+
+**Recommendation**:
+The answer the model would pick for a question. Left out when the model has too little to go on or the choice is the user's preference.
+_Avoid_: Default, suggestion
+
+**Out of scope**:
+Ruled out by the user for this topic, so no stage raises it again.
+
+### The process
+
+**Stage**:
+One of the three phases a topic goes through: fact-prep, grilling, verify. Only the user moves a topic to the next stage.
+_Avoid_: Step, phase
+
+**Fact-prep**:
+The stage that reads the code and lays out the first facts and questions.
+
+**Grilling**:
+The stage that questions the user about gaps in the facts, working from the facts rather than the code.
+
+**Verify**:
+The final stage, which checks all the facts against the code, asks about the problems it finds, and writes the spec. It has one round only.
+_Avoid_: Review, final check
+
+**Round**:
+One set of questions and the user's answers to them. A stage can have many rounds.
+_Avoid_: Batch, turn
+
+**Run**:
+One use of the command: it works out what the topic needs, does that, and stops. A run may not need a model at all.
+_Avoid_: Cycle
+
+**Lookup**:
+A narrow search for one missing fact, made by a cheaper model when the user asks for it during grilling.
+
+**Gap cause**:
+The reason an earlier stage missed what a V question raises: branch never opened, wrong fact, shallow read, or code changed since.
+
+**Warning**:
+Something the user must read before answering. Anything else belongs in the record, not in a message.
+_Avoid_: Summary, note
