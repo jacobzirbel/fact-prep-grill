@@ -202,6 +202,11 @@ has "prompt: topic folder" "Topic folder: $tmp/new" "$(call c.prompt)"
 check "settings: only deny rules and sign-in carry over" '{"disableBundledSkills":true,"env":{"A":"1"},"permissions":{"deny":["Read(~/.ssh/**)"]}}' "$(call 'JSON.stringify(c.settings)')"
 check "settings: no source is loaded" '[""]' "$(call "JSON.stringify([at('--setting-sources')])")"
 check "tools: fact-prep" 'Read,Grep,Glob,Bash,Skill' "$(call "at('--tools')")"
+check "--reply is refused in every spelling that is allowed" 'true' "$(call "(() => {
+  const allowed = c.a.filter((x) => /^Bash\(node .*:\*\)\$/.test(x) && !x.includes(' --reply:'));
+  const denied = c.a.slice(c.a.indexOf('--disallowedTools'));
+  return allowed.length > 1 && allowed.every((x) => denied.includes(x.replace(/:\*\)\$/, ' --reply:*)')));
+})()")"
 check "no temp settings left" '0' "$(ls "$TMPDIR" | wc -l | tr -d ' ')"
 
 id=$(state new "s.sessions['fact-prep'].id")

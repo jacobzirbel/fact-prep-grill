@@ -286,7 +286,8 @@ function claudeArgs({ stage, docs, model, session, resume, dir, settingsFile }) 
   const spellings = [...new Set([script, slashes(SCRIPT), `"${slashes(SCRIPT)}"`])];
   const tools = ['Read', 'Grep', 'Glob', 'Bash', 'Skill'];
   const allow = ['Read', 'Grep', 'Glob', 'Skill', ...spellings.map((s) => `Bash(node ${s}:*)`)];
-  const deny = ['Bash(git:*)', ...[...new Set([SCRIPT, fs.realpathSync(SCRIPT)])].map((p) => `Read(${rulePath(p)})`)];
+  // --reply writes as the user, from what they say in chat; nobody chats here.
+  const deny = ['Bash(git:*)', ...spellings.map((s) => `Bash(node ${s} --reply:*)`), ...[...new Set([SCRIPT, fs.realpathSync(SCRIPT)])].map((p) => `Read(${rulePath(p)})`)];
   if (stage === 'grilling') {
     tools.push('Task');
     allow.push('Task(lookup)');
