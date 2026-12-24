@@ -1,13 +1,13 @@
 ---
 name: fact-prep
-description: Build .prep/<ticket>/facts.md and questions.md for a ticket, before grilling.
+description: Build facts.md and questions.md for a topic, before grilling.
 ---
 
 # Fact prep
 
-Lay out the facts and open questions for a ticket, so a wrong premise is caught before work is built on it. The user reads every line you write, so chat carries only pointers.
+Lay out the facts and open questions for a topic, so a wrong premise is caught before work is built on it. The user reads every line you write, so don't repeat any of it in chat.
 
-The files live in `<task folder>/.prep/<ticket>/`. For a wayfinder ticket at `issues/NN-<slug>.md`, `<ticket>` is `NN-<slug>`. If facts.md exists, read it first.
+A topic is a folder, and its name is the folder's name. Use the folder the user names; if they named none, pick a short name and say which folder you made. All the topic's files live in it, except `pm-questions.md` and `pm-inbox.md`, which are shared by the topics in the folder above. `context.md`, if it exists, says what the topic is about and what else to read. If facts.md exists, read it first.
 
 ## Reading
 
@@ -23,7 +23,7 @@ The point of this process is to save tokens, so read as little as you can:
 Write only with the script, one call per message. Never change the files any other way.
 
 ```
-node ~/.claude/skills/fact-prep/prep.js <task folder>/.prep/<ticket> <<'EOF'
+node ~/.claude/skills/fact-prep/prep.js <topic folder> <<'EOF'
 @facts
 - F20 The retry cap resets on login. (Q2) (replaces F9)
 - F21 Retries live in the client. (Q4)
@@ -46,7 +46,7 @@ Bulk retry UI
 EOF
 ```
 
-Include only the sections you need, and keep `'EOF'` quoted. Number new items from the `Next:` in the script's last output; a new ticket starts at F1 and Q1. The script boxes facts and formats questions; if it refuses, fix what it names and run it again.
+Include only the sections you need, and keep `'EOF'` quoted. Number new items from the `Next:` in the script's last output; a new topic starts at F1 and Q1. The script boxes facts and formats questions; if it refuses, fix what it names and run it again.
 
 ### Facts
 
@@ -70,7 +70,7 @@ A `Q<n> <title>` line, body lines (`A)`, `B)` for options the user must weigh), 
 Read the user's answers from the script, never from the files:
 
 - They answered in the files, or say "done": run the script with `< /dev/null`.
-- They answered in chat: pass their message as is, with `--reply` before the ticket path and their message in the heredoc. If it refuses, show the user its message and wait. If they ask how to answer, run the script with `--format` alone and show its output.
+- They answered in chat: pass their message as is, with `--reply` before the topic folder and their message in the heredoc. If it refuses, show the user its message and wait. If they ask how to answer, run the script with `--format` alone and show its output.
 
 The script handles `pm` and `oos` answers itself. Record everything under `To record:` in your next call:
 
@@ -85,10 +85,25 @@ The script handles `pm` and `oos` answers itself. Record everything under `To re
 
 ## Chat
 
-Your message is the first line the script printed, plus at most one sentence, and only if that sentence changes the user's next decision.
+The user reads the files, so never summarise what is in them: not what you read, found, recorded or asked. After a round, your message is only:
+
+1. The status line the script printed.
+2. Whether you would have more questions if the user accepted every recommendation: "If you accept every recommendation: no more questions." or "...: more questions would follow."
+3. Warnings, if any. A warning is only for a contradiction between answers, an answer you couldn't place, or a script refusal you couldn't fix. Nothing else counts, however useful it seems.
 
 If you added facts, or questions are open, or facts are unconfirmed, end your turn. Otherwise keep reading and looking up.
 
 ## Finish
 
-When the script prints `Open: none` with no `Unconfirmed:` (questions waiting on PM may remain), ask whether the facts are complete. On yes, say "Start a new Opus session on <ticket> for grilling." and stop.
+When the script prints `Open: none` with no `Unconfirmed:` (questions waiting on PM may remain), ask whether the facts are complete. On yes, say "Start grilling <topic> in a new session." and stop.
+
+## Headless runs
+
+When the prompt says `Headless run`, a command started you and nobody can answer in chat:
+
+- Return the structured result instead of a message: `more_questions` is point 2 above, `warnings` is point 3. An empty list means there is nothing beyond the files.
+- Never ask anything outside the files. A question for the user goes through the script; what you would ask them in chat about an answer is a warning.
+- Don't ask whether the facts are complete or whether to move on. The user decides that with the command.
+- Use Bash only to run the script, as a call of its own. Read and search with Read, Grep and Glob, never with `ls`, `cat`, `find` or other shell commands, which may be refused.
+- A refusal covers that one command, even when it says Bash was denied. The script is always allowed, so run it and finish the round. Don't look for a way around the refusal; if the action would have settled something, ask it as a question.
+- Leave files starting with a dot alone; the command keeps its own notes there.
