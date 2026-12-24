@@ -441,6 +441,7 @@ function questionCard(q, i, n, left) {
       <div class="body">${md(q.body)}</div>
       ${q.cause ? `<p class="cause">Why it was missed: ${esc(q.cause)}</p>` : ''}
       ${q.rec.length ? `<div class="rec">➡️ ${md(q.rec)}</div>` : ''}
+      ${q.drafts.length ? `<div class="cause">Recorded if you accept every recommendation:<ul>${q.drafts.map((d) => `<li>${inline(d)}</li>`).join('')}</ul></div>` : ''}
       ${answer}
     </div>`;
 }

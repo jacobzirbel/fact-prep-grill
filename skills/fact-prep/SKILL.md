@@ -72,16 +72,7 @@ Read the user's answers from the script, never from the files:
 - They answered in the files, or say "done": run the script with `< /dev/null`.
 - They answered in chat: pass their message as is, with `--reply` before the topic folder and their message in the heredoc. If it refuses, show the user its message and wait. If they ask how to answer, run the script with `--format` alone and show its output.
 
-The script handles `pm` and `oos` answers itself. Record everything under `To record:` in your next call:
-
-- `ANSWER`: a fact ending in `(Q4)`. Marked `(there was no recommendation to accept)`: ask what they meant.
-- `CORRECTION` with the right content: a new fact with it, ending in `(replaces F12)`. Don't look it up.
-- `CORRECTION` asking for another look: look, then write what you found with its `(src: ...)`, ending in `(replaces F12)`.
-- `COMMENT`: if it asks something or wants a response (`what does this mean`, `?`, `is that bad?`), answer under `@replies` as `F12 <answer>`, one line, in plain words; the user reads it under that fact. Add a fact only if the comment settles or reveals something the work depends on; never a fact just to explain. Otherwise nothing.
-- `(not in facts.md)` or `? unparsed:`: the user's, in a shape the script can't place. Record it if the meaning is plain, otherwise ask.
-- Under `Not items, for you to handle:`: the rest of a chat reply. Something ruled out goes under `@oos` in a few words; a question sent to the PM goes under `@pm` as its number alone. Act on the rest if its meaning is plain, otherwise ask.
-- `PM reply unclear`: show it to the user as printed; they decide whether to ask the PM again or answer it themselves.
-- A question an earlier answer made moot: a fact saying why, ending in its number.
+The script handles `pm` and `oos` answers itself. Record everything under `To record:` in your next call, the way the script says below it. When a correction asks for another look, look, then write what you found with its `(src: ...)`.
 
 ## Chat
 

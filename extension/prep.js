@@ -16,7 +16,7 @@ const path = require('path');
  * @typedef {{ id: string, text: string, line: number, batch: number, ticked: boolean,
  *             dead: boolean, notes: Note[] }} Fact
  * @typedef {{ id: string, title: string, body: string[], rec: string[], batch: number,
- *             cause: string, answer: string[], answerLine: number, answerEnd: number, file: string }} Question
+ *             cause: string, drafts: string[], answer: string[], answerLine: number, answerEnd: number, file: string }} Question
  * @typedef {{ letter: string, text: string, recommended: boolean }} Option
  * @typedef {{ ok: true, status: string, open: string[], pm: string[],
  *             unconfirmed: string[], toRecord: string[] }} PeekOk
@@ -83,7 +83,7 @@ function parseQuestions(lines, file) {
     if (b) { batch = Number(b[1]); q = null; return; }
     const head = QUESTION_RE.exec(l);
     if (head) {
-      q = { id: head[1], title: head[2], body: head[3] ? [head[3]] : [], rec: [], batch, cause: '',
+      q = { id: head[1], title: head[2], body: head[3] ? [head[3]] : [], rec: [], batch, cause: '', drafts: [],
             answer: [], answerLine: -1, answerEnd: -1, file };
       qs.set(q.id, q);
       part = 'body';
@@ -105,6 +105,7 @@ function parseQuestions(lines, file) {
     if (l.startsWith('➡️')) { q.rec.push(l.replace(/^➡️\s*/, '')); part = 'rec'; return; }
     const why = q.id[0] === 'V' && part === 'body' ? /^Gap cause: (.*)$/.exec(l) : null;
     if (why) { q.cause = why[1]; return; }
+    if (part === 'body' && l.startsWith('Draft fact: ')) { q.drafts.push(l.slice('Draft fact: '.length)); return; }
     if (part === 'rec') q.rec.push(l);
     else q.body.push(l);
   });

@@ -152,7 +152,9 @@ function status(dir, peek) {
     { input: '', encoding: 'utf8', windowsHide: true });
   if (r.error) throw r.error;
   if (r.status !== 0) stop(r.stderr.trim() || `prep.js failed with exit code ${r.status}`);
-  const lines = r.stdout.split('\n').filter((l) => l !== '');
+  const all = r.stdout.split('\n').filter((l) => l !== '');
+  const rules = all.indexOf('How to record:'); // for a model, not for the user
+  const lines = rules < 0 ? all : all.slice(0, rules);
   const cut = (at) => (at < 0 ? lines.length : at);
   const unclear = cut(lines.findIndex((l) => l.startsWith('PM reply unclear')));
   const record = Math.min(unclear, cut(lines.indexOf('To record:')));
@@ -506,6 +508,11 @@ async function round(ctx, { stage, resume, kind, docs, before }) {
     stop(`${why}\nRun the same command again to pick up where this stopped`, stopped ? 130 : 1);
   }
 
+  // Drafts would end the stage without the questions the model still has.
+  if (answer.more_questions && drafted(dir)) {
+    const r = cp.spawnSync(process.execPath, [SCRIPT, '--drop-drafts', dir], { encoding: 'utf8', windowsHide: true });
+    if (r.error || r.status !== 0) stop(`the draft facts couldn't be dropped: ${r.error ? r.error.message : r.stderr.trim()}`);
+  }
   const after = status(dir, true);
   state.round = null;
   // Left unrecorded, though they were there before the run (anything newer, the
@@ -525,8 +532,17 @@ async function round(ctx, { stage, resume, kind, docs, before }) {
   }
   say(answer.more_questions
     ? 'If you accept every recommendation: more questions would follow.'
-    : 'If you accept every recommendation: no more questions.');
+    : `If you accept every recommendation: no more questions.${drafted(dir) ? ' Your answers are then recorded without another model round.'
+      : /^Open: [QGV]/.test(after.line) ? ' Recording your answers still takes a model round.' : ''}`);
   cost();
+}
+
+/** Did the model draft the facts its recommendations would become? prep.js then has one for every open question. */
+function drafted(dir) {
+  return ['questions.md', 'grilling.md'].some((name) => {
+    const file = path.join(dir, name);
+    return isFile(file) && /^Draft fact: /m.test(fs.readFileSync(file, 'utf8'));
+  });
 }
 
 /** The notes, status line and unclear PM replies prep.js printed. */
@@ -624,8 +640,8 @@ async function main() {
       await round(ctx, { stage, resume, kind: answered ? 'answers' : 'new', docs: docsFor(stage), before: seen });
       return settled();
     }
-    // Nothing for a model. Answers of "pm" and "oos", and PM replies, prep.js
-    // handles by itself; a real call writes them down.
+    // Nothing for a model. Answers of "pm" and "oos", PM replies, and drafts the
+    // user accepted, prep.js handles by itself; a real call writes them down.
     report(seen.notes.length || seen.unclear.length ? status(dir, false) : seen);
     if (seen.record.length) {
       say('Already sent, but the model couldn\'t record it; change it to send it again:');
@@ -665,6 +681,8 @@ async function main() {
       if (!process.stdin.isTTY) stop('Starting grilling now needs a yes from you. Run it again without the pipe');
       if (!await ask('Start grilling anyway? [y/n] ')) { say('Grilling not started.'); return; }
     }
+    // Write down what prep.js handles by itself, so grilling reads it in facts.md.
+    else if (now.notes.length && !now.record.length) report(status(dir, false));
     await round(ctx, { stage: 'grilling', resume: false, kind: 'new', docs: o.docs, before: now });
     going = settled();
   } else going = await step(now);

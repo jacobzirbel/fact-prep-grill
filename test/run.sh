@@ -244,6 +244,34 @@ has "and is picked up again" 'interrupted; picking it up' "$out"
 rm norun
 has "--fresh after an interruption warns about comments" 'shows each comment once' "$(prep new --fresh)"
 
+# ── Draft facts ──────────────────────────────────────────────────────────────
+mkdir draft; echo 'About drafts.' > draft/context.md
+play() { cat > play.js <<EOF
+require('child_process').execFileSync(process.execPath, ['$repo/skills/fact-prep/prep.js', '$tmp/draft'],
+  { input: '$1' });
+result(0.01, { structured_output: { more_questions: $2, warnings: [] } });
+EOF
+}
+play '@questions\nQ1 Who decides?\n-> Product\n@drafts\nQ1 Product decides.\n' false
+has "drafted: says no round is needed" 'no more questions. Your answers are then recorded without another model round.' "$(prep draft)"
+sub 's/^ANSWER Q1:$/ANSWER Q1: Product/' draft/questions.md
+cp -R draft draft2; rm call.json
+check "all accepted: finishes without claude" 'Every recommendation accepted: Q1 recorded as F1.
+Open: none.
+Fact-prep has nothing left to ask. Next: claude-fact-prep --grill
+exit 0' "$(prep draft)"
+check "claude was not called" no "$([[ -e call.json ]] && echo yes || echo no)"
+check "and the fact is written" '- [x] **F1** Product decides. (Q1)' "$(grep F1 draft/facts.md)"
+prep draft2 --grill > /dev/null
+check "--grill records them first" '- [x] **F1** Product decides. (Q1)' "$(grep F1 draft2/facts.md)"
+rm -rf draft; mkdir draft; echo x > draft/context.md
+play '@questions\nQ1 Who decides?\n-> Product\n@drafts\nQ1 Product decides.\n' true
+prep draft > /dev/null
+check "drafts are dropped when more questions would follow" 0 "$(grep -c '^Draft fact' draft/questions.md)"
+rm -rf draft; mkdir draft; echo x > draft/context.md
+play '@questions\nQ1 Who decides?\n-> Product\n' false
+has "no drafts: says a round is needed" 'Recording your answers still takes a model round.' "$(prep draft)"
+
 # ── Waiting between rounds ───────────────────────────────────────────────────
 if command -v python3 > /dev/null; then
   mkdir wait; echo 'About waiting.' > wait/context.md

@@ -32,6 +32,13 @@ This is a very small change: write at most 3 facts and exactly 1 question.
 EOF
 }
 
+undecided() { # undecided <topic>: a fact that leaves grilling something to ask
+  local n; n=$(script --peek "$1" | sed -nE 's/.*Next: F([0-9]+).*/\1/p')
+  script "$1" > /dev/null <<< "@facts
+- F$n Users must be told when all retries have failed; how is not decided yet, and must be before building."
+  sed -i.bak 's/^- \[ \]/- [x]/' "$1/facts.md"; rm -f "$1"/*.bak
+}
+
 flow() { # fact-prep, an answer, then grilling and its resume
   project flow
   local out s
@@ -49,6 +56,7 @@ flow() { # fact-prep, an answer, then grilling and its resume
   sed -i.bak -E 's/^- \[ \]/- [x]/' topic/facts.md; rm -f topic/*.bak
   script topic --reply > /dev/null 2>&1 < /dev/null
   while read -r q; do script --reply "$PWD/topic" <<< "$q oos" > /dev/null; done < <(script --peek topic | sed -nE 's/^Open: ([^.]*).*/\1/p' | tr ',' '\n' | grep -oE '^ ?Q[0-9]+$' | tr -d ' ')
+  undecided topic
   out=$(prep topic --grill --model haiku); echo "$out"
   ok "flow: grilling starts" like '^Grilling, haiku, new session' "$out"
   ok "flow: grilling asks" test -s topic/grilling.md
@@ -58,6 +66,22 @@ flow() { # fact-prep, an answer, then grilling and its resume
   ok "flow: grilling resumes the same session" test "$s" = "$(state "$PWD/topic" 's.sessions.grilling.id')"
   ok "flow: the resumed round succeeds" like '^exit 0' "$out"
   ok "flow: a grilling answer is recorded" grep -qE '\(G1\)' topic/facts.md
+}
+
+drafts() { # accepting every recommendation needs no second round
+  project drafts
+  echo 'Its question has two options and a recommendation. Nothing else about this change is undecided.' >> topic/context.md
+  local out cost
+  out=$(prep topic); echo "$out"; cat topic/questions.md
+  ok "drafts: the round succeeds" like '^exit 0' "$out"
+  ok "drafts: the model drafted the facts" grep -q '^Draft fact: ' topic/questions.md
+  ok "drafts: the command says so" like 'without another model round' "$out"
+  cost=$(state "$PWD/topic" s.cost)
+  sed -i.bak -E 's/^(ANSWER Q[0-9]+:)$/\1 yes/' topic/questions.md; rm -f topic/*.bak
+  out=$(prep topic); echo "$out"
+  ok "drafts: accepting records them" like '^Every recommendation accepted' "$out"
+  ok "drafts: as ticked facts" grep -qE '^- \[x\] .*\(Q1\)' topic/facts.md
+  ok "drafts: for free" test "$cost" = "$(state "$PWD/topic" s.cost)"
 }
 
 killed() { # kill -9 in the middle, then the same command again
@@ -113,6 +137,7 @@ docs() { # --docs brings in grill-with-docs, and may edit CONTEXT.md
   printf '# Uploads\n\n## Language\n\n**Retry**:\nA second or later try at an upload.\n' > CONTEXT.md
   script topic > /dev/null <<< $'@facts\n- F1 The retry limit becomes 5. (src: docs-note.txt)'
   sed -i.bak 's/^- \[ \]/- [x]/' topic/facts.md; rm -f topic/*.bak
+  undecided topic
   local before out; before=$(cat topic/context.md)
   out=$(prep topic --grill --docs --model haiku); echo "$out"
   ok "docs: both skills load" eval 'like "Skill .*grilling" "$out" && like "Skill .*domain-modeling" "$out"'
@@ -121,7 +146,7 @@ docs() { # --docs brings in grill-with-docs, and may edit CONTEXT.md
   ok "docs: context.md is left alone" test "$before" = "$(cat topic/context.md)"
 }
 
-parts=(flow killed missing refused docs)
+parts=(flow drafts killed missing refused docs)
 if [[ $# -gt 0 ]]; then parts=("$@"); fi
 for p in "${parts[@]}"; do "$p" > "$tmp/$p.log" 2>&1 & done
 wait

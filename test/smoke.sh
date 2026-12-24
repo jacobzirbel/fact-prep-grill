@@ -16,6 +16,15 @@ for a in "$@"; do # paths are taken from where you ran this; the test runs elsew
   cmd+=("$a")
 done
 tmp=$(mktemp -d)
+real=("${cmd[@]}")
+# Most checks leave out the rules under "How to record:"; those have their own.
+short() {
+  local code=0
+  "${real[@]}" "$@" > "$tmp/short.out" || code=$?
+  sed '/^How to record:$/,$d' "$tmp/short.out"
+  return $code
+}
+cmd=(short)
 trap 'rm -rf "$tmp"' EXIT
 cd -P "$tmp" # the real path, as node reports it
 git init -q
@@ -34,6 +43,12 @@ check() { # check <label> <expected> <actual>
 # sed -i, whose syntax differs between GNU and macOS.
 sub() { sed "$1" "$2" > "$tmp/sub.out" && cat "$tmp/sub.out" > "$2"; }
 prep() { "${cmd[@]}" .prep/T1; }
+# What a call that writes questions prints after its status line.
+offer() { # offer <question number>...
+  printf 'Would you have no more questions if the user accepted every recommendation? Then call once more, with the fact each one would become:\n@drafts\n'
+  printf '%s <fact>\n' "$@"
+  printf 'Write each as under @facts, but without a number or (%s); it may end in (replaces Fn). Leave this out if more questions would follow, or if a recommendation is something still to be looked up.' "$1"
+}
 
 # 1. First batch.
 out=$(prep <<'EOF'
@@ -45,7 +60,8 @@ Q1 First question?
 -> Yes
 EOF
 )
-check "batch 1" "Batch 1: F1–F2, Q1 appended. Open: Q1. Unconfirmed: F1–F2. Next: F3, Q2, G1, V1." "$out"
+check "batch 1" "Batch 1: F1–F2, Q1 appended. Open: Q1. Unconfirmed: F1–F2. Next: F3, Q2, G1, V1.
+$(offer Q1)" "$out"
 
 # 2. The user ticks F1, answers Q1, corrects F2, comments on F1.
 sub 's/^- \[ \] \*\*F1\*\*/- [x] **F1**/' .prep/T1/facts.md
@@ -81,7 +97,8 @@ G1 First grilling question?
 -> No
 EOF
 )
-check "batch 2" "Batch 2: F3–F4, G1 appended. Struck F2. Open: G1. Unconfirmed: F3–F4. Next: F5, Q2, G2, V1." "$out"
+check "batch 2" "Batch 2: F3–F4, G1 appended. Struck F2. Open: G1. Unconfirmed: F3–F4. Next: F5, Q2, G2, V1.
+$(offer G1)" "$out"
 
 # 5. A fact ruled out of scope leaves Unconfirmed.
 out=$(prep <<'EOF'
@@ -166,7 +183,7 @@ refused2() { # refused2 <label> <expected error> <input> [flag]
   if out=$(prep2 ${4:-} 2>&1 <<< "$3"); then out="(accepted)"; fi
   check "$1" "$2" "$out"
 }
-refused2 "unknown section" "prep.js: unknown section @fact; use @facts, @questions, @grill, @verify, @replies, @pm, @oos" \
+refused2 "unknown section" "prep.js: unknown section @fact; use @facts, @questions, @grill, @verify, @drafts, @replies, @pm, @oos" \
   $'@fact\n- F4 Typo.'
 refused2 "@pm with text" "prep.js: an @pm line is a question's number alone, like Q3; prep.js copies its title and recommendation, got: Q1 Who owns it? [Product]" \
   $'@pm\nQ1 Who owns it? [Product]'
@@ -365,7 +382,8 @@ Q1 Who decides?
 Dark mode
 EOF
 )
-check "topic outside .prep, with a space" 'Batch 1: F1, Q1 appended. out-of-scope.md appended. Open: Q1. Unconfirmed: F1. Next: F2, Q2, G1, V1.' "$out"
+check "topic outside .prep, with a space" "Batch 1: F1, Q1 appended. out-of-scope.md appended. Open: Q1. Unconfirmed: F1. Next: F2, Q2, G1, V1.
+$(offer Q1)" "$out"
 topic 'My topic' > /dev/null <<< $'@oos\nF1'
 check "out-of-scope.md is in the topic" '#My topic Dark mode
 #My topic F1 One.' "$(cat "$tmp/plain/My topic/out-of-scope.md")"
@@ -455,5 +473,95 @@ check "V in the shared files" '#other V4 Which team? [Core]
 check "panel: V questions" 'open V1,V2 | pm Q1,V4 | unconfirmed F1' "$(panel "$tmp/plain/other" | head -1)"
 check "a V citation closes it" 'Batch 4: F2 appended. Struck F1. Open: V2. Waiting on PM: Q1, V4. Unconfirmed: F2. Next: F3, Q2, G1, V5.' \
   "$(v <<< $'@facts\n- F2 The limit is five. (V1) (replaces F1)' | head -1)"
+
+# Draft facts: accepting every recommendation records them without a model.
+d() { "${cmd[@]}" "$@" "$tmp/plain/draft" 2>&1 || true; }
+start() { # a topic with two drafted questions
+  rm -rf "$tmp/plain/draft"
+  d > /dev/null <<'EOF'
+@facts
+- F1 Lost work is fine.
+@grill
+G1 What happens to queued retries?
+A) Drop them: simple, but work is **lost**
+B) Drain them first: safe, but deploys wait
+-> B, because lost work breaks the main flow.
+G2 Who can change the cap?
+-> Product
+EOF
+  d <<< $'@drafts\nG1 Retries are drained first. (G1) (replaces F1)\nG2 Product sets the cap.\nG2 The cap is shown to users.'
+}
+say_() { sub "s/^ANSWER $1:.*/ANSWER $1: $2/" "$tmp/plain/draft/grilling.md"; }
+check "drafts saved" 'Drafts saved. Open: G1–G2. Unconfirmed: F1. Next: F2, Q1, G3, V1.' "$(start)"
+check "drafts sit above the recommendation" 'Draft fact: Retries are drained first. (replaces F1)
+
+➡️ B, because lost work breaks the main flow.' "$(grep -A2 '^Draft fact: Retries' "$tmp/plain/draft/grilling.md")"
+check "panel: drafts are not part of the question" 'G2 |  |  | ' "$(node "$tmp/options.js" "$repo" "$tmp/plain/draft/grilling.md" | tail -1)"
+say_ G1 'B) Drain them first: safe, but deploys wait'
+check "one accepted: held" 'Open: G1–G2. Unconfirmed: F1. Next: F2, Q1, G3, V1.
+Accepted so far: G1. Recorded without a model once you accept G2 too.' "$(d < /dev/null)"
+say_ G2 Product
+before=$(cat "$tmp/plain/draft"/*.md)
+want='Every recommendation accepted: G1, G2 recorded as F2–F4. Struck F1.
+Open: none. Next: F5, Q1, G3, V1.'
+check "all accepted: peek" "$want" "$(d --peek)"
+check "peek writes nothing" "$before" "$(cat "$tmp/plain/draft"/*.md)"
+check "all accepted" "$want" "$(d < /dev/null)"
+check "drafts are ticked facts" '- [ ] ~~**F1** Lost work is fine.~~ replaced by F2
+- [x] **F2** Retries are drained first. (G1) (replaces F1)
+- [x] **F3** Product sets the cap. (G2)
+- [x] **F4** The cap is shown to users. (G2)' "$(grep '^- ' "$tmp/plain/draft/facts.md")"
+check "no drafts left" 0 "$(grep -c '^Draft fact' "$tmp/plain/draft/grilling.md" || true)"
+for a in B b\) yes 'B, because lost work breaks the main flow.'; do
+  start > /dev/null; say_ G1 "$a"; say_ G2 yes
+  if [[ $a == 'b)' ]]; then w='To record:'; else w='Open: none'; fi
+  check "accepting with: $a" "$w" "$(d < /dev/null | grep -oE 'To record:|Open: none')"
+done
+for a in 'B, but only on Fridays' 'A) Drop them: simple, but work is lost' 'A' 'B) Drain them first, except on Fridays'; do
+  start > /dev/null; say_ G1 "$a"; say_ G2 yes
+  check "not accepting: $a" "To record:
+G1 ANSWER: $a
+G2 ANSWER: yes" "$(d < /dev/null | tail -3)"
+  check "drops the drafts: $a" 0 "$(grep -c '^Draft fact' "$tmp/plain/draft/grilling.md" || true)"
+done
+start > /dev/null; say_ G1 yes; say_ G2 yes; echo 'COMMENT F1: why?' >> "$tmp/plain/draft/facts.md"
+check "a comment goes to the model, with the answers" 'To record:
+F1 COMMENT: why?
+G1 ANSWER: yes
+G2 ANSWER: yes' "$(d < /dev/null | tail -4)"
+start > /dev/null; say_ G1 oos; d < /dev/null > /dev/null; say_ G2 yes
+check "ruling one out drops the drafts" 'G2 ANSWER: yes' "$(d < /dev/null | tail -1)"
+start > /dev/null
+check "accepted in chat" 'Reply: answers to G1, G2. Every recommendation accepted: G1, G2 recorded as F2–F4. Struck F1.' "$(d --reply <<< $'G1 yes\nG2 yes' | head -1)"
+start > /dev/null
+check "more in the chat reply: the model handles it" 'G2 ANSWER: yes' "$(d --reply <<< $'G1 yes\nG2 yes\nand rename the flag' | grep '^G2')"
+start > /dev/null; d --drop-drafts > /dev/null
+check "--drop-drafts" 0 "$(grep -c '^Draft fact' "$tmp/plain/draft/grilling.md" || true)"
+check "drafts must cover every question" 'prep.js: @drafts must cover every open question; add G2, or leave out @drafts' "$(d <<< $'@drafts\nG1 One.')"
+check "no draft without a recommendation" 'prep.js: G3 has no recommendation to accept, so its answer needs you; leave out @drafts' "$(d <<< $'@grill\nG3 Which?\n-> none\n@drafts\nG1 One.\nG2 Two.')"
+check "a refused draft writes nothing" 0 "$(grep -c 'G3' "$tmp/plain/draft/grilling.md" || true)"
+check "drafts are for Q and G" "prep.js: an @drafts line is 'G3 <fact>', for a Q or G question, got: V1 x" "$(d <<< $'@drafts\nV1 x')"
+start > /dev/null
+check "no offer to draft when a question has no recommendation" '' "$(d <<< $'@grill\nG3 Which?\n-> none' | grep '@drafts' || true)"
+start > /dev/null; d <<< $'@facts\n- F2 New.' > /dev/null
+check "a later write drops the drafts" 0 "$(grep -c '^Draft fact' "$tmp/plain/draft/grilling.md" || true)"
+
+# The rules for recording: only for what came up, and never for --peek.
+rules() { "${real[@]}" "$@" "$tmp/plain/draft" | sed -n '/^How to record:$/,$p' | grep -oE '^(How to record:|- [^:]*:)'; }
+start > /dev/null
+check "nothing to record, no rules" '' "$(rules < /dev/null || true)"
+echo 'CORRECTION F1: no' >> "$tmp/plain/draft/facts.md"; say_ G1 'something else'
+check "peek prints no rules" '' "$(rules --peek || true)"
+check "rules for a correction and an answer" 'How to record:
+- ANSWER:
+- CORRECTION:' "$(rules < /dev/null)"
+echo 'COMMENT F1: why?' >> "$tmp/plain/draft/facts.md"
+check "rules for a chat reply with more in it" 'How to record:
+- ANSWER:
+- CORRECTION:
+- COMMENT:
+- Not items:' "$(rules --reply <<< 'and rename the flag')"
+rm -rf "$tmp/plain/draft"
+check "a fact without its dash" '- [ ] **F1** One.' "$(d <<< $'@facts\nF1 One.' > /dev/null; grep F1 "$tmp/plain/draft/facts.md")"
 
 if [[ $fail -eq 0 ]]; then echo "all passed"; else exit 1; fi

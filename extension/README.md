@@ -15,7 +15,8 @@ The panel has two tabs:
   mark it a PM question or out of scope. If the question has lettered options, a button for each
   (A, B, C) fills the answer box with that option, to edit or save; the recommended one is marked.
   Otherwise, `Use recommendation` fills the box with the recommendation. A closed question shows
-  its answer.
+  its answer. A draft fact is shown under the recommendation; it is recorded as is if you accept
+  every recommendation.
 
 Prev/Next walk the latest batch plus anything still pending from earlier batches. The panel opens
 on the first pending item and moves to the next one after each confirm, correction or answer.

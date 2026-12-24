@@ -26,6 +26,11 @@ The model writes facts and questions, and the command waits. Read and answer in 
 then press Enter in the terminal: your answers go to the same session, which still has its context
 and its cache. When there is nothing new to send, it says what is open and costs nothing.
 
+When the model would have no more questions if you accepted every recommendation, it also drafts the
+fact each one would become, shown under its question. Accept them all and press Enter: the drafts
+become ticked facts without calling the model. Any other answer, a correction or a comment drops the
+drafts, and your answers go to the model as usual.
+
 If you stop it, a run fails or the terminal closes, run the same command again. It goes on in the
 same session.
 

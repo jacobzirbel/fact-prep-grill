@@ -38,6 +38,12 @@
 // does too, numbered V, for the verify stage; each V question also has one line
 // naming why the problem was missed, before its "-> " line:
 //   Gap cause: branch never opened | wrong fact | shallow read | code changed since
+// @drafts holds the fact each recommendation would become, "G3 <fact>", for every
+// open Q and G question; a question may have several lines. The script shows
+// them under the question as "Draft fact: ...". Once the user has accepted every
+// recommendation, the next call turns the drafts into ticked facts by itself.
+// Any other answer, or any later write by the model, drops them. A call that
+// writes questions prints how to do this.
 // Status line and "To record:" name facts and questions by number only; the
 // model numbered them, so it doesn't need their text back.
 //
@@ -67,6 +73,7 @@
 //     or comment naming a fact that isn't in facts.md ("F99 (not in
 //     facts.md) ..."), and one in the wrong shape ("? unparsed: <line>").
 //     A tick may be [x] or [X].
+//     "How to record:" follows, with the rules for the kinds that came up.
 //   - with PREP_COMMIT=1 set, commits the touched files if the topic folder is
 //     in a git repo and the folder above it has no no-commit file
 // Status line:
@@ -85,6 +92,10 @@
 // prints exactly what a call with no input would, without reading stdin,
 // marking comments seen, or writing anything. The editor extension uses it; a
 // model never should, since a comment it peeks at would print again.
+//
+//   prep.js --drop-drafts <topic folder>
+// drops the drafts and does nothing else. The command uses it when the model
+// drafted facts but says it has more questions.
 //
 //   prep.js --reply <topic folder>
 // takes the user's chat reply on stdin, writes it into the files as if they had
@@ -110,8 +121,12 @@ const OOS_ANSWER = /^(oos|out of scope)[.!]?$/i;
 /** Why an earlier stage missed what a V question raises. */
 const GAP_CAUSES = ['branch never opened', 'wrong fact', 'shallow read', 'code changed since'];
 
+const REPLACES = /\(replaces F([0-9]+)\)$/;
+
 /** The question kinds, in the order they are listed. */
 const KINDS = ['Q', 'G', 'V'];
+
+const DRAFT = 'Draft fact: ';
 
 const FORMAT = `Answer in chat, one item per line:
   F5 ok               tick F5; also F1-F9 ok, or F1, F4 ok
@@ -137,6 +152,21 @@ function linesOf(text) {
   const lines = text.split('\n');
   if (text.endsWith('\n')) lines.pop();
   return lines;
+}
+
+/** Text on one line without bold markers, to compare what the user wrote with what was offered. */
+const plain = (s) => s.replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
+
+/**
+ * The option letter a recommendation starts with ("A", "A, ...", "A because
+ * ..."), or null when unclear: "A server table", "A or B". The extension marks
+ * the recommended option by the same rule.
+ */
+function recommendedLetter(rec) {
+  const m = /^([A-Z])(?:[,.:;)]+(?=\s|$)|\s+(?=because\b|since\b|[-–—(])|$)(.*)$/.exec(plain(rec));
+  if (!m) return null;
+  const another = /^\W*(?:(?:or|and)\s+[A-Z]\b|[A-Z](?:[,.:;)]|\s+(?:or|and|because|since)\b|$))/;
+  return another.test(m[2]) ? null : m[1];
 }
 
 // ── Files ────────────────────────────────────────────────────────────────────
@@ -261,13 +291,13 @@ const numeric = (a, b) => a - b;
 
 // ── Arguments ────────────────────────────────────────────────────────────────
 
-const USAGE = 'usage: prep.js [--peek | --reply] <topic folder> < input, or prep.js --format';
+const USAGE = 'usage: prep.js [--peek | --reply | --drop-drafts] <topic folder> < input, or prep.js --format';
 
 const releases = []; // run on exit, error or not
 
 function main(argv) {
   if (argv.length === 1 && argv[0] === '--format') { process.stdout.write(FORMAT); return; }
-  const mode = argv[0] === '--peek' || argv[0] === '--reply' ? argv[0].slice(2) : 'batch';
+  const mode = ['--peek', '--reply', '--drop-drafts'].includes(argv[0]) ? argv[0].slice(2) : 'batch';
   if (mode !== 'batch') argv = argv.slice(1);
   const peek = mode === 'peek';
   if (argv.length !== 1 || argv[0].startsWith('--')) die(USAGE);
@@ -294,9 +324,10 @@ function main(argv) {
   const print = (s) => out.push(s + '\n');
 
   // ── Read the sections ──────────────────────────────────────────────────────
-  const sec = { facts: '', questions: '', grill: '', verify: '', replies: '', pm: '', oos: '' };
+  const sec = { facts: '', questions: '', grill: '', verify: '', drafts: '', replies: '', pm: '', oos: '' };
   let input = '';
-  if (!peek) {
+  if (mode === 'drop-drafts') releases.push(lock(topicDir));
+  else if (!peek) {
     try { input = fs.readFileSync(0, 'utf8').replace(/\r/g, ''); } catch (e) { if (e.code !== 'EOF' && e.code !== 'EAGAIN') throw e; }
     releases.push(lock(topicDir));
   }
@@ -310,8 +341,8 @@ function main(argv) {
   if (mode === 'batch') {
     let section = '';
     for (const line of linesOf(input)) {
-      if (/^@(facts|questions|grill|verify|replies|pm|oos)$/.test(line)) { section = line.slice(1); continue; }
-      if (/^@\S*$/.test(line)) die(`unknown section ${line}; use @facts, @questions, @grill, @verify, @replies, @pm, @oos`);
+      if (/^@(facts|questions|grill|verify|drafts|replies|pm|oos)$/.test(line)) { section = line.slice(1); continue; }
+      if (/^@\S*$/.test(line)) die(`unknown section ${line}; use @facts, @questions, @grill, @verify, @drafts, @replies, @pm, @oos`);
       if (!section) {
         if (blank(line)) continue;
         die(`text before the first @section: ${line}`);
@@ -419,6 +450,180 @@ function main(argv) {
     const live = new Set(order.filter((id) => !dead.get(id)));
     const corrections = notes.filter((n) => n.kind === 'CORRECTION' && live.has(n.id));
     return { unconfirmed, record, comments, all: new Set(order), live, corrections };
+  }
+
+  // ── Draft facts ────────────────────────────────────────────────────────────
+
+  /** The open questions, not those waiting on PM: { id, p, n, body, drafts, rec }, body and rec as plain text. */
+  function openQuestions() {
+    const out = [];
+    for (const p of KINDS) {
+      let q = null;
+      let part = '';
+      for (const l of fileLines(qfile(p))) {
+        const m = /^❓ \*\*[QGV]([0-9]+)\*\*/.exec(l);
+        if (m) {
+          q = { id: `${p}${m[1]}`, p, n: m[1], body: '', drafts: [], rec: '' };
+          part = 'body';
+          if (!closed(p, q.n) && !logged(pmFile, p, q.n)) out.push(q);
+        } else if (/^---[ \t]*$/.test(l) || /^### /.test(l)) q = null;
+        else if (!q) continue;
+        else if (l.startsWith(`ANSWER ${q.id}:`)) q = null;
+        else if (l.startsWith('➡️ ')) { q.rec = l.slice('➡️ '.length); part = 'rec'; }
+        else if (part === 'rec') q.rec += ` ${l}`;
+        else if (l.startsWith(DRAFT)) q.drafts.push(l.slice(DRAFT.length).trim());
+        else q.body += ` ${l}`;
+      }
+    }
+    return out.map((q) => ({ ...q, body: plain(q.body), rec: plain(q.rec) }));
+  }
+
+  /** Removes every draft, with the empty line after it. */
+  function dropDrafts() {
+    for (const p of KINDS) {
+      if (!fileLines(qfile(p)).some((l) => l.startsWith(DRAFT))) continue;
+      const kept = [];
+      let inBody = false;
+      let dropped = false;
+      for (const l of read(qfile(p)).split('\n')) {
+        if (l.startsWith('❓ ')) inBody = true;
+        else if (l.startsWith('➡️ ') || l.startsWith('ANSWER ')) inBody = false;
+        if (inBody && l.startsWith(DRAFT)) { dropped = true; continue; }
+        if (dropped && l === '') { dropped = false; continue; }
+        dropped = false;
+        kept.push(l);
+      }
+      if (kept.join('\n') === read(qfile(p))) continue;
+      write(qfile(p), kept.join('\n'));
+      touched.add(qfile(p));
+    }
+  }
+
+  /** Does the answer take the recommendation, with nothing added? */
+  function accepts(q, text) {
+    const t = plain(text);
+    if (ACCEPT.test(t) || t === q.rec) return true;
+    const letter = recommendedLetter(q.rec);
+    if (!letter) return false;
+    // The letter alone, or as the panel fills it in: "A) <the option's text>".
+    return t.replace(/[.)]$/, '') === letter || (t.startsWith(`${letter}) `) && ` ${q.body} `.includes(` ${t} `));
+  }
+
+  /**
+   * The open questions, all of them drafted, split by whether the user has
+   * accepted them yet. Null when drafts don't settle things: a question has
+   * none, or the user wrote anything else.
+   */
+  function drafted() {
+    const open = openQuestions();
+    if (!open.length || open.some((q) => !q.drafts.length)) return null;
+    if (scanFacts().record.length) return null;
+    const given = new Map();
+    for (const p of KINDS) {
+      for (const b of answers(p)) {
+        if (closed(p, b.n) || (logged(pmFile, p, b.n) && PM_ANSWER.test(b.text))) continue;
+        given.set(b.id, b.rows.map((r) => r.replace(/^ANSWER: /, '')).join(' '));
+      }
+    }
+    const ids = new Set(open.map((q) => q.id));
+    for (const id of given.keys()) if (!ids.has(id)) return null; // the PM answered
+    const accepted = open.filter((q) => given.has(q.id));
+    if (accepted.some((q) => !accepts(q, given.get(q.id)))) return null;
+    // A fact a draft replaces may be gone by now.
+    const live = scanFacts().live;
+    for (const q of open) for (const d of q.drafts) { const r = REPLACES.exec(d); if (r && !live.has(`F${r[1]}`)) return null; }
+    return { open, accepted, left: open.filter((q) => !given.has(q.id)) };
+  }
+
+  /** Once every recommendation is accepted, turns the drafts into ticked facts. Returns what it did. */
+  function applyDrafts() {
+    const d = drafted();
+    if (!d || d.left.length) return '';
+    let n = highest(/\*\*F[0-9]+\*\*/g, factsFile);
+    const first = n + 1;
+    const lines = [];
+    const old = [];
+    for (const q of d.open) {
+      for (const text of q.drafts) {
+        n += 1;
+        const rep = REPLACES.exec(text);
+        if (rep) old.push([rep[1], n]);
+        lines.push(`- [x] **F${n}** ${rep ? text.slice(0, rep.index).trim() : text} (${q.id})${rep ? ` ${rep[0]}` : ''}`);
+      }
+    }
+    appendBatch(nextBatch(), factsFile, lines.join('\n'));
+    for (const [o, by] of old) strike(o, by);
+    dropDrafts();
+    return `Every recommendation accepted: ${d.open.map((q) => q.id).join(', ')} recorded as ${span('F', first === n ? [n] : [first, n])}.${old.map(([o]) => ` Struck F${o}.`).join('')}`;
+  }
+
+  /** Writes the model's drafts under their questions. Checks them against what this call leaves open. */
+  function addDrafts(text) {
+    const open = openQuestions();
+    const replaced = new Set();
+    const known = new Set(fileLines(factsFile).filter((l) => /^- \[/.test(l)).map((l) => l.replace(/^- \[[ xX]\] (~~)?\*\*F[0-9]+\*\* /, '')));
+    for (const line of text.split('\n')) {
+      if (blank(line)) continue;
+      const m = /^(?:- )?([QG][0-9]+) (.*\S)/.exec(line);
+      if (!m) die(`an @drafts line is 'G3 <fact>', for a Q or G question, got: ${line}`);
+      const q = open.find((x) => x.id === m[1]);
+      if (!q) die(`@drafts names ${m[1]}, which is not an open question`);
+      const fact = m[2].replace(new RegExp(`\\s*\\(${q.id}\\)`, 'g'), '');
+      if (/\([QGV][0-9]+\)/.test(fact)) die(`the draft for ${q.id} cites another question; prep.js adds (${q.id}) itself: ${line}`);
+      const rep = REPLACES.exec(fact);
+      if ((rep ? fact.slice(0, rep.index) : fact).includes('(replaces')) die(`${q.id}: '(replaces Fn)' must end the line, once per draft, got: ${line}`);
+      if (rep) {
+        if (!scanFacts().live.has(`F${rep[1]}`)) die(`the draft for ${q.id} replaces F${rep[1]}, which is not a live fact`);
+        if (replaced.has(rep[1])) die(`two drafts replace F${rep[1]}`);
+        replaced.add(rep[1]);
+      }
+      if (known.has(fact)) die(`the draft for ${q.id} repeats an existing fact word for word: ${fact}`);
+      q.drafts.push(fact);
+    }
+    const drop = 'or leave out @drafts';
+    for (const q of open) {
+      if (q.rec === NO_REC) die(`${q.id} has no recommendation to accept, so its answer needs you; leave out @drafts`);
+      if (!q.drafts.length) die(`@drafts must cover every open question; add ${q.id}, ${drop}`);
+      let here = false;
+      write(qfile(q.p), read(qfile(q.p)).split('\n').flatMap((l) => {
+        if (l.startsWith('❓ ')) here = l.startsWith(`❓ **${q.id}**`);
+        if (!here || !l.startsWith('➡️ ')) return [l];
+        here = false;
+        return [...q.drafts.flatMap((d) => [`${DRAFT}${d}`, '']), l];
+      }).join('\n'));
+      touched.add(qfile(q.p));
+    }
+    if (!open.length) die('@drafts has no open question to draft for');
+  }
+
+  /**
+   * Tells the model how to draft, once its questions are written. The skills
+   * don't: reading this before asking made models ask less.
+   */
+  function offerDrafts() {
+    const open = openQuestions();
+    if (!open.length || open.some((q) => q.p === 'V' || q.rec === NO_REC)) return;
+    print(`Would you have no more questions if the user accepted every recommendation? Then call once more, with the fact each one would become:
+@drafts
+${open.map((q) => `${q.id} <fact>`).join('\n')}
+Write each as under @facts, but without a number or (${open[0].id}); it may end in (replaces Fn). Leave this out if more questions would follow, or if a recommendation is something still to be looked up.`);
+  }
+
+  // ── Writing facts ──────────────────────────────────────────────────────────
+
+  function nextBatch() { return highest(/^### Batch [0-9]+$/g, factsFile, ...KINDS.map(qfile)) + 1; }
+
+  function appendBatch(batch, file, content) {
+    if (read(file) !== '') append(file, '\n');
+    append(file, `### Batch ${batch}\n\n${content}\n`);
+    touched.add(file);
+  }
+
+  /** Strikes fact F<old>, replaced by F<n>. */
+  function strike(old, n) {
+    const re = new RegExp(`^- (\\[[ xX]\\]) (\\*\\*F${old}\\*\\* [\\s\\S]*)$`);
+    rewrite(factsFile, (l) => l.replace(re, `- $1 ~~$2~~ replaced by F${n}`));
+    touched.add(factsFile);
   }
 
   /** The highest number a question file uses, 0 if none. */
@@ -597,13 +802,14 @@ function main(argv) {
 
   /** Prints the PM-UNCLEAR lines, for the user, and marks them seen. */
   function unclearReplies() {
-    if (!inboxLines('PM-UNCLEAR', '(seen)').length) return;
+    if (!inboxLines('PM-UNCLEAR', '(seen)').length) return false;
     lockPm();
     const unclear = inboxLines('PM-UNCLEAR', '(seen)');
     const lines = unclear.map((x) => (x.p ? `${x.p}${x.n} ${x.text} (PM: ${x.meta})` : x.raw));
     print(`PM reply unclear, for the user (ask the PM again, or answer it yourself):\n${lines.join('\n')}`);
     markInbox(unclear, '(seen)');
     marked.push('Unclear PM replies seen.');
+    return true;
   }
 
   /** Adds " (answered)" to this topic's lines in pm-questions.md once their question closes. */
@@ -648,27 +854,59 @@ function main(argv) {
       factOutOfScope(c.id.slice(1));
       done.push(`${c.id} out of scope.`);
     }
+    // Accepting the rest was drafted on the assumption that these were accepted too.
+    if (done.length) dropDrafts();
     return done.join(' ');
   }
 
+  /**
+   * Prints how to record what this call listed, naming only the kinds that
+   * came up. Here rather than in the skills, so a model reads a rule when it
+   * needs it. Not for --peek, which only programs read.
+   */
+  function howToRecord(lines, unclear, other) {
+    if (peek) return;
+    const any = (re) => lines.some((l) => re.test(l));
+    const rules = [];
+    if (any(/^[QGV][0-9]+ ANSWER: /)) {
+      rules.push('ANSWER: a fact ending in its question, like (Q4). If it also overrides a fact: (Q4) (replaces F12). If it makes another question pointless, add a fact saying why, ending in that question.');
+    }
+    if (any(/\(there was no recommendation to accept\)$/)) rules.push('(there was no recommendation to accept): ask the user what they meant.');
+    if (any(/^F[0-9]+ CORRECTION: /)) rules.push("CORRECTION: a new fact with what the user wrote, ending in (replaces F12). Don't look it up, unless it asks for another look.");
+    if (any(/^F[0-9]+ COMMENT: /)) {
+      rules.push('COMMENT: if it asks something or wants a response, answer under @replies as "F12 <answer>", one line, in plain words. Add a fact only if the comment settles or reveals something the work depends on. Otherwise nothing.');
+    }
+    if (any(/^F[0-9]+ \(not in facts\.md\)|^\? unparsed:/)) rules.push('(not in facts.md) or ? unparsed: record it if the meaning is plain, otherwise ask the user.');
+    if (other) rules.push('Not items: something ruled out goes under @oos in a few words; a question sent to the PM goes under @pm as its number alone. Act on the rest if its meaning is plain, otherwise ask the user.');
+    if (unclear) rules.push('PM reply unclear: show it to the user as printed; they decide whether to ask the PM again or answer it themselves.');
+    if (rules.length) print(`How to record:\n${rules.map((r) => `- ${r}`).join('\n')}`);
+  }
+
   /** Prints "To record:", then marks the comments it printed as seen. */
-  function pending() {
+  function pending(other = '') {
     const scan = scanFacts();
     // Facts first: a correction can change what an answer rests on.
     const lines = [...scan.record];
+    // Accepted, but another drafted question is still unanswered: nothing for the model yet.
+    const part = drafted();
+    const held = new Set(part && part.left.length ? part.accepted.map((q) => q.id) : []);
+    if (held.size) print(`Accepted so far: ${[...held].join(', ')}. Recorded without a model once you accept ${part.left.map((q) => q.id).join(', ')} too.`);
     for (const p of KINDS) {
       if (!isFile(qfile(p))) continue;
       for (const b of answers(p)) {
-        if (closed(p, b.n)) continue;
+        if (closed(p, b.n) || held.has(b.id)) continue;
         // "pm" itself is recorded once logged; the PM's answer, written over it later, is not.
         if (logged(pmFile, p, b.n) && PM_ANSWER.test(b.text)) continue;
         lines.push(`${b.id} ${b.rows[0]}`, ...b.rows.slice(1).map((r) => `  ${r}`));
       }
     }
     if (lines.length) print(`To record:\n${lines.join('\n')}`);
-    unclearReplies();
+    const unclear = unclearReplies();
+    if (other) print(other);
+    howToRecord(lines, unclear, other);
 
     if (peek) return;
+    if (lines.length) dropDrafts(); // the model takes over from here
     const seen = [...new Set(scan.comments)].sort(numeric);
     if (seen.length === 0) return;
     rewrite(factsFile, (l) => {
@@ -711,12 +949,20 @@ function main(argv) {
   // ── Reply ──────────────────────────────────────────────────────────────────
   // The user's chat reply, written into the files as if they had typed it
   // there; then the call goes on as a status call, so "To record:" lists it.
+  if (mode === 'drop-drafts') {
+    dropDrafts();
+    finish();
+    return commit(`#${topic} Drafts dropped.`);
+  }
   let replyNote = '';
   if (mode === 'reply') {
     if (!anyTopicFile()) die(`nothing for ${topic} yet; a reply needs facts or questions to answer`);
     replyNote = applyReply(input);
   }
-  const keywordNote = [applyInbox(), applyKeywords()].filter(Boolean).join(' ');
+  // Only a call without input records accepted drafts: a model that is writing has
+  // taken over, and so has one that must handle the rest of a chat reply.
+  const empty = Object.values(sec).every(blank);
+  const keywordNote = [applyInbox(), applyKeywords(), empty && !replyNote.includes('\n') ? applyDrafts() : ''].filter(Boolean).join(' ');
 
   // ── Status only ────────────────────────────────────────────────────────────
   if (peek) {
@@ -726,14 +972,13 @@ function main(argv) {
     pending();
     return finish();
   }
-  if (!facts && !anyAsked() && blank(sec.replies) && blank(pm) && blank(oos)) {
+  if (empty) {
     if (!anyTopicFile()) die(`nothing for ${topic} yet, and nothing to write. A new topic starts at F1, Q1, G1, V1`);
     const did = [replyNote.split('\n')[0], keywordNote].filter(Boolean).join(' ');
     if (did) print(did);
     const s = statusLine();
     if (s) print(s);
-    pending();
-    if (replyNote.includes('\n')) print(replyNote.slice(replyNote.indexOf('\n') + 1));
+    pending(replyNote.split('\n').slice(1).join('\n'));
     finish();
     return commit(`#${topic} ${did || marked.join(' ')}`);
   }
@@ -846,7 +1091,7 @@ function main(argv) {
     for (const line of facts.split('\n')) {
       if (line === '') continue;
       if (/^- \[[ xX]\]/.test(line)) die(`leave out the checkbox; prep.js adds it: ${line}`);
-      const m = /^- F([0-9]+) ([\s\S]+)/.exec(line);
+      const m = /^(?:- )?F([0-9]+) ([\s\S]+)/.exec(line); // the dash is often forgotten
       if (!m) die(`a fact line must look like '- F${n + 1} <fact>', got: ${line}`);
       if (m[1] !== String(n + 1)) die(`facts must continue from F${n + 1}, got F${m[1]}`);
       n += 1;
@@ -963,21 +1208,14 @@ function main(argv) {
   let batch = 0;
   let oosText = false;
 
-  const appendBatch = (file, content) => {
-    if (read(file) !== '') append(file, '\n');
-    append(file, `### Batch ${batch}\n\n${content}\n`);
-    touched.add(file);
-  };
+  dropDrafts();
   if (facts || anyAsked()) {
-    batch = highest(/^### Batch [0-9]+$/g, factsFile, ...KINDS.map(qfile)) + 1;
-    if (facts) appendBatch(factsFile, facts);
-    for (const p of KINDS) if (asked[p]) appendBatch(qfile(p), asked[p]);
+    batch = nextBatch();
+    if (facts) appendBatch(batch, factsFile, facts);
+    for (const p of KINDS) if (asked[p]) appendBatch(batch, qfile(p), asked[p]);
   }
 
-  for (const [old, n] of replaces) {
-    const re = new RegExp(`^- (\\[[ xX]\\]) (\\*\\*F${old}\\*\\* [\\s\\S]*)$`);
-    rewrite(factsFile, (l) => l.replace(re, `- $1 ~~$2~~ replaced by F${n}`));
-  }
+  for (const [old, n] of replaces) strike(old, n);
 
   for (const [id, text] of replies) {
     addNote(id, 'REPLY', text);
@@ -1003,7 +1241,7 @@ function main(argv) {
     }
     touched.add(oosFile);
   }
-  if (replaces.length) touched.add(factsFile);
+  if (!blank(sec.drafts)) addDrafts(sec.drafts);
 
   // ── Report and commit ──────────────────────────────────────────────────────
   const parts = [span('F', newFacts), ...KINDS.map((p) => span(p, newQs[p]))].filter(Boolean);
@@ -1015,12 +1253,14 @@ function main(argv) {
   for (const x of oosQs) summary += ` ${x} out of scope.`;
   for (const { id } of pmLines) summary += ` ${id} waiting on PM.`;
   if (oosText) summary += ' out-of-scope.md appended.';
+  if (!blank(sec.drafts)) summary += ' Drafts saved.';
   summary = [keywordNote, summary.trim()].filter(Boolean).join(' ');
   const written = summary;
   const status = statusLine();
   if (status) summary += ` ${status}`;
   print(summary);
   pending();
+  if ((asked.Q || asked.G) && blank(sec.drafts)) offerDrafts();
   finish();
   commit(`#${topic} ${written}`);
 }
@@ -1061,6 +1301,7 @@ function render(p, secName, num, input) {
   const headRe = new RegExp(`^${p}([0-9]+) `);
   for (const line of input.split('\n')) {
     if (/^[ \t]*$/.test(line)) continue;
+    if (line.startsWith(DRAFT)) die(`draft facts go under @drafts, like '${id || `${p}${num}`} <fact>': ${line}`);
     if (line.includes('❓') || line.includes('➡️') || /^ANSWER /.test(line)) {
       die(`write questions plain; prep.js adds the formatting: ${line}`);
     }

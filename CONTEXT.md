@@ -21,6 +21,10 @@ A decision put to the user, with the options and usually a recommendation. Its n
 The answer the model would pick for a question. Left out when the model has too little to go on or the choice is the user's preference.
 _Avoid_: Default, suggestion
 
+**Draft fact**:
+The fact a recommendation would become, written along with the question when no more questions would follow. Accepting every recommendation turns the drafts into facts without a model; any other answer drops them.
+_Avoid_: Provisional fact
+
 **Out of scope**:
 Ruled out by the user for this topic, so no stage raises it again.
 
