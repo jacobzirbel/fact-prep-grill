@@ -28,7 +28,7 @@
 //   sessions  { <stage>: { id, cost } }, cost being the session's total so far
 //   round     { stage, docs }, while a round is going or was interrupted
 //   sent      "To record:" lines the model has seen and left unrecorded
-//   cwd       the working folder
+//   cwd       the working folder: where the topic's first session was started
 //   cost      the topic's estimated total, in dollars
 'use strict';
 const fs = require('fs');
@@ -497,9 +497,25 @@ function reportChangedAnswers(dir, given) {
   }
 }
 
+const hasSession = (state) => Object.keys(state.sessions).length > 0;
+
+/**
+ * The first session fixes the working folder, and claude can only resume it
+ * from there. Stops if that would be the topic folder itself or one below it.
+ */
+function checkWorkingFolder(dir, state) {
+  if (hasSession(state)) return;
+  const rel = path.relative(fs.realpathSync.native(dir), fs.realpathSync.native(state.cwd));
+  if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return;
+  stop(`The first session can't start from inside the topic folder: where it starts becomes the topic's working folder.
+Run this again from the folder the topic's paths are relative to, usually the project's root: claude-fact-prep <path to ${path.basename(dir)}>`);
+}
+
 /** Calls the model once and reports. kind: 'new', 'answers' or 'interrupted'. */
 async function round(ctx, { stage, resume, kind, docs, before }) {
   const { dir, state, run } = ctx;
+  checkWorkingFolder(dir, state);
+  const first = !hasSession(state);
   const cwd = isDir(state.cwd) ? state.cwd : process.cwd();
   if (cwd !== state.cwd) say(`The working folder ${state.cwd} doesn't exist here; using ${cwd}.`);
   const last = state.sessions[stage];
@@ -526,6 +542,7 @@ async function round(ctx, { stage, resume, kind, docs, before }) {
     state.round = { stage, docs };
     saveState(dir, state);
     say(`${stage === 'grilling' ? 'Grilling' : 'Fact-prep'}, ${model}, ${resume ? 'resumed' : 'new'} session`);
+    if (first) say(`Working folder: ${cwd}`);
     done = await callClaude(args, promptFor({ stage, docs, resume, kind, dir, cwd }), cwd, run);
   } finally {
     fs.rmSync(settingsDir, { recursive: true, force: true });
@@ -668,6 +685,7 @@ async function main() {
     stage: has('grilling.md') ? 'grilling' : 'fact-prep',
     models: {}, sessions: {}, round: null, sent: [], cwd: process.cwd(), cost: 0,
   };
+  if (!hasSession(state)) state.cwd = process.cwd(); // --model may have saved an earlier one
   const ctx = { dir, state, run };
   const now = status(dir, true);
   const startGrilling = o.grill && state.stage === 'fact-prep' && !state.round;
@@ -733,6 +751,7 @@ async function main() {
     going = settled();
   } else if (startGrilling) {
     if (o.resume) stop('Grilling hasn\'t started, so it has no session to resume. Run the same command without --resume');
+    checkWorkingFolder(dir, state); // before asking anything
     if (now.unfinished || now.record.length || now.unclear.length) {
       say('Not everything is settled yet:');
       report(now);

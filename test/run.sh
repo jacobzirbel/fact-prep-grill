@@ -177,7 +177,15 @@ require('child_process').execFileSync(process.execPath, ['$repo/skills/fact-prep
 result(0.02, { permission_denials: [{ tool_name: 'Bash', tool_use_id: '2', tool_input: { command: 'touch x' } }],
   structured_output: { more_questions: true, warnings: [{ kind: 'contradiction', text: 'Q1 and Q2 disagree.' }] } });
 EOF
-check "a first round" 'Fact-prep, sonnet, new session
+mkdir new/below
+for d in new new/below; do
+  out=$(cd $d && prep "$tmp/new" --model sonnet)
+  has "the first session can't start in $d" "Run this again from the folder the topic's paths are relative to" "$out"
+done
+check "and claude isn't called" no "$([[ -e call.json ]] && echo yes || echo no)"
+rmdir new/below
+check "a first round" "Fact-prep, sonnet, new session
+Working folder: $tmp"'
   prep.js status
   Read src/a.ts:10
   Run touch x
@@ -205,10 +213,12 @@ result(0.03, { structured_output: { more_questions: false, warnings: [{ kind: 'u
 EOF
 out=$(prep new)
 has "a second fact-prep round resumes the session" 'Fact-prep, sonnet, resumed session' "$out"
+check "the working folder is printed once" 0 "$(grep -c '^Working folder' <<< "$out")"
 check "the same session" "$id" "$(call "at('--resume')")"
 has "cost adds up" '$0.010 this round, $0.030 for the topic' "$out"
 echo 'result(0.04)' > play.js
-has "a skipped line is reported" "the model didn't say why" "$(prep new)"
+has "a skipped line is reported" "the model didn't say why" "$(cd new && prep)"
+check "from inside the topic, a later run uses the saved folder" "$tmp" "$(state new s.cwd)"
 echo "result(0.05, { structured_output: { more_questions: false, warnings: [{ kind: 'unplaced', text: 'Q1 is unclear.' }] } })" > play.js
 has "an answer typed during a run is sent next" 'resumed session' "$(prep new)"
 out=$(prep new)
