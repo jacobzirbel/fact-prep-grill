@@ -733,14 +733,19 @@ async function main() {
     going = settled();
   } else if (startGrilling) {
     if (o.resume) stop('Grilling hasn\'t started, so it has no session to resume. Run the same command without --resume');
-    if (now.unfinished) {
+    if (now.unfinished || now.record.length || now.unclear.length) {
       say('Not everything is settled yet:');
       report(now);
+      if (now.record.length) {
+        say('To record:');
+        for (const l of now.record) say(`  ${l}`);
+      }
       if (!process.stdin.isTTY) stop('Starting grilling now needs a yes from you. Run it again without the pipe');
       if (!await ask('Start grilling anyway? [y/n] ')) { say('Grilling not started.'); return; }
+      if (!now.unfinished && now.notes.length && !now.record.length) status(dir, false);
     }
     // Write down what prep.js handles by itself, so grilling reads it in facts.md.
-    else if (now.notes.length && !now.record.length) report(status(dir, false));
+    else if (now.notes.length) report(status(dir, false));
     await round(ctx, { stage: 'grilling', resume: false, kind: 'new', docs: o.docs, before: now });
     going = settled();
   } else going = await step(now);

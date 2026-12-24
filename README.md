@@ -38,7 +38,7 @@ same session.
 | Argument | Meaning |
 | --- | --- |
 | `[folder]` | The topic folder. Defaults to the current folder. |
-| `--grill` | Start grilling. Asks y/n first if anything is open or unconfirmed. |
+| `--grill` | Start grilling. Asks y/n first if anything is open, unconfirmed or not recorded yet, or a PM reply is unclear. |
 | `--fresh` | Start a new session for this run. |
 | `--resume` | Resume the stage's last session. This is the default; with the flag, it stops if there is none. |
 | `--model <name>` | Use this model for the stage, now and in later runs. |

@@ -94,6 +94,17 @@ EOF
   has "n at the warning" 'Grilling not started.' "$out"
   has "n at the warning exits 0" 'exit 0' "$out"
   has "y goes on to claude" "$missing" "$(tty y t --grill)"
+  # Nothing open or unconfirmed, but a correction or an unclear PM reply is waiting.
+  mkdir warn; script warn/a > /dev/null <<< $'@facts\n- F1 One.'
+  echo 'CORRECTION F1: two' >> warn/a/facts.md
+  out=$(tty n warn/a --grill | tr -d '\r')
+  has "--grill asks about a correction" $'Open: none.\nTo record:\n  F1 CORRECTION: two' "$out"
+  script warn/b > /dev/null <<< $'@facts\n- F1 One.'
+  sub 's/- \[ \]/- [x]/' warn/b/facts.md
+  echo 'PM-UNCLEAR b/Q1 (Dana, teams, 2026-12-16): "Which?"' > warn/pm-inbox.md
+  out=$(tty n warn/b --grill | tr -d '\r')
+  has "--grill asks about an unclear PM reply" 'Q1 Which? (PM: Dana, teams, 2026-12-16)' "$out"
+  has "and can be stopped there" 'Grilling not started.' "$out"
 else
   echo "skip the y/n warning (needs python3)"
 fi
