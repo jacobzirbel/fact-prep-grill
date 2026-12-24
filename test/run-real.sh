@@ -40,12 +40,12 @@ flow() { # fact-prep, an answer, then grilling and its resume
   ok "flow: facts and a question" test -s topic/facts.md -a -s topic/questions.md
   ok "flow: read a file outside the working folder" like 'Read .*flow-note\.txt' "$out"
   ok "flow: nothing refused" eval '! grep -q Refused <<< "$out"'
-  ok "flow: cost and more-questions lines" like 'Estimated cost: .* this run' "$out"
+  ok "flow: cost and more-questions lines" like 'Estimated cost: .* this round' "$out"
   s=$(state "$PWD/topic" 's.sessions["fact-prep"].id')
   sed -i.bak -E 's/^- \[ \]/- [x]/' topic/facts.md; sed -i.bak -E 's/^(ANSWER Q[0-9]+:)$/\1 the first option, or yes/' topic/questions.md; rm -f topic/*.bak
   out=$(prep topic); echo "$out"
   ok "flow: the answer is recorded" grep -qE '\(Q1\)' topic/facts.md
-  ok "flow: fact-prep starts fresh" test "$s" != "$(state "$PWD/topic" 's.sessions["fact-prep"].id')"
+  ok "flow: fact-prep stays in its session" test "$s" = "$(state "$PWD/topic" 's.sessions["fact-prep"].id')"
   sed -i.bak -E 's/^- \[ \]/- [x]/' topic/facts.md; rm -f topic/*.bak
   script topic --reply > /dev/null 2>&1 < /dev/null
   while read -r q; do script --reply "$PWD/topic" <<< "$q oos" > /dev/null; done < <(script --peek topic | sed -nE 's/^Open: ([^.]*).*/\1/p' | tr ',' '\n' | grep -oE '^ ?Q[0-9]+$' | tr -d ' ')

@@ -176,7 +176,7 @@ check "a first round" 'Fact-prep, haiku, new session
 Warning (contradiction): Q1 and Q2 disagree.
 Open: Q1. Unconfirmed: F1.
 If you accept every recommendation: more questions would follow.
-Estimated cost: $0.020 this run, $0.020 for the topic
+Estimated cost: $0.020 this round, $0.020 for the topic
 exit 0' "$(prep new)"
 has "prompt: skill and mode" '/fact-prep:fact-prep Headless run.' "$(call c.prompt)"
 has "prompt: topic folder" "Topic folder: $tmp/new" "$(call c.prompt)"
@@ -185,19 +185,21 @@ check "settings: no source is loaded" '[""]' "$(call "JSON.stringify([at('--sett
 check "tools: fact-prep" 'Read,Grep,Glob,Bash,Skill' "$(call "at('--tools')")"
 check "no temp settings left" '0' "$(ls "$TMPDIR" | wc -l | tr -d ' ')"
 
+id=$(state new "s.sessions['fact-prep'].id")
 # An answer the model can't record isn't sent twice; one typed meanwhile is.
 sub 's/^ANSWER Q1:$/ANSWER Q1: yes/' new/questions.md
 cat > play.js <<EOF
 fs.appendFileSync('$tmp/new/facts.md', 'CORRECTION F1: typed meanwhile\n');
-result(0.01, { structured_output: { more_questions: false, warnings: [{ kind: 'unplaced', text: 'Q1 has no recommendation to accept.' }] } });
+result(0.03, { structured_output: { more_questions: false, warnings: [{ kind: 'unplaced', text: 'Q1 has no recommendation to accept.' }] } });
 EOF
 out=$(prep new)
-has "a second fact-prep round is fresh" 'Fact-prep, haiku, new session' "$out"
-has "cost adds up" '$0.010 this run, $0.030 for the topic' "$out"
-echo 'result(0.01)' > play.js
+has "a second fact-prep round resumes the session" 'Fact-prep, haiku, resumed session' "$out"
+check "the same session" "$id" "$(call "at('--resume')")"
+has "cost adds up" '$0.010 this round, $0.030 for the topic' "$out"
+echo 'result(0.04)' > play.js
 has "a skipped line is reported" "the model didn't say why" "$(prep new)"
-echo "result(0.01, { structured_output: { more_questions: false, warnings: [{ kind: 'unplaced', text: 'Q1 is unclear.' }] } })" > play.js
-has "an answer typed during a run is sent next" 'new session' "$(prep new)"
+echo "result(0.05, { structured_output: { more_questions: false, warnings: [{ kind: 'unplaced', text: 'Q1 is unclear.' }] } })" > play.js
+has "an answer typed during a run is sent next" 'resumed session' "$(prep new)"
 out=$(prep new)
 has "a line that can't be recorded isn't sent again" 'Already sent' "$out"
 has "and costs nothing" 'Nothing new to send.' "$out"
@@ -210,7 +212,7 @@ out=$(prep new --grill --model opus)
 has "nothing open: grilling starts without asking" 'Grilling, opus, new session' "$out"
 has "a failed run shows its error" 'API is down' "$out"
 has "a failed run says what to do" 'Run the same command again' "$out"
-has "a failed run counts its cost" '$0.050 this run, $0.10 for the topic' "$out"
+has "a failed run counts its cost" '$0.050 this round, $0.10 for the topic' "$out"
 has "a failed run exits 1" 'exit 1' "$out"
 id=$(state new s.sessions.grilling.id)
 check "tools: grilling" 'Read,Grep,Glob,Bash,Skill,Task' "$(call "at('--tools')")"
@@ -218,7 +220,7 @@ echo "result(0.08)" > play.js
 out=$(prep new)
 has "the next run picks it up" 'The last grilling round was interrupted; picking it up.' "$out"
 has "the model is remembered" 'Grilling, opus, resumed session' "$out"
-has "only the difference is added" '$0.030 this run, $0.13 for the topic' "$out"
+has "only the difference is added" '$0.030 this round, $0.13 for the topic' "$out"
 check "same session" "$id" "$(call "at('--resume')")"
 echo 'COMMENT F2: why?' >> new/facts.md
 echo "console.error('No conversation found with session ID: x'); process.exitCode = 1;" > play.js
@@ -241,6 +243,44 @@ has "a round that never ran prep.js fails" 'without running prep.js' "$out"
 has "and is picked up again" 'interrupted; picking it up' "$out"
 rm norun
 has "--fresh after an interruption warns about comments" 'shows each comment once' "$(prep new --fresh)"
+
+# ── Waiting between rounds ───────────────────────────────────────────────────
+if command -v python3 > /dev/null; then
+  mkdir wait; echo 'About waiting.' > wait/context.md
+  cat > play.js <<EOF
+const dir = '$tmp/wait';
+const n = fs.existsSync(dir + '/facts.md') ? 2 : 1;
+require('child_process').execFileSync(process.execPath, ['$repo/skills/fact-prep/prep.js', dir],
+  { input: n === 1 ? '@facts\\n- F1 One.\\n' : '@facts\\n- F2 Two. (replaces F1)\\n' });
+result(n * 0.01);
+EOF
+  # Each time the command waits, runs the next step, then presses Enter; after the last, Ctrl+C.
+  cat > waits.py <<'EOF'
+import os, pty, subprocess, sys
+steps = sys.argv[1].split('|')
+seen = [b'']
+def read(fd):
+    data = os.read(fd, 1024)
+    seen[0] += data
+    if b'(Ctrl+C stops). ' in seen[0]:
+        seen[0] = b''
+        if steps:
+            subprocess.run(steps.pop(0), shell=True)
+            os.write(fd, b'\n')
+        else:
+            os.write(fd, b'\x03')
+    return data
+pty.spawn(sys.argv[2:], read)
+EOF
+  out=$(PATH=$path "$py" waits.py 'echo "CORRECTION F1: two" >> wait/facts.md|true' "$node" "$repo/skills/fact-prep/prep-run.js" wait < /dev/null | tr -d '\r')
+  check "waits, sends the answer to the same session, waits again" 'Fact-prep, haiku, new session
+Fact-prep, haiku, resumed session
+Nothing new to send.
+Stopped. The same command goes on from here.' "$(grep -E '^(Fact-prep|Nothing new|Stopped)' <<< "$out")"
+  check "one session throughout" "$(state wait "s.sessions['fact-prep'].id")" "$(call "at('--resume')")"
+  has "and stops when all is settled" 'Next: claude-fact-prep --grill' \
+    "$(PATH=$path "$py" waits.py "sed -i.bak 's/^- \\[ \\]/- [x]/' wait/facts.md" "$node" "$repo/skills/fact-prep/prep-run.js" wait < /dev/null)"
+fi
 
 # ── Windows' command script ──────────────────────────────────────────────────
 mkdir -p "win/node_modules/@anthropic-ai/claude-code"; touch "win/node_modules/@anthropic-ai/claude-code/cli.js" win/node.exe

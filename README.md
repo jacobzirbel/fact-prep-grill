@@ -22,22 +22,23 @@ Write what the topic is about in `context.md`, with paths to anything worth read
 echo "Raise the upload retry limit. See docs/uploads.md" | claude-fact-prep topics/retry-limit
 ```
 
-Read and answer in the Prep panel, then run the same command again: `claude-fact-prep topics/retry-limit`.
-Each run works out what the topic needs next, does that, and stops. A run with nothing new to
-send lists what is open and costs nothing. If a run fails or the terminal closes, the same
-command picks up where it was.
+The model writes facts and questions, and the command waits. Read and answer in the Prep panel,
+then press Enter in the terminal: your answers go to the same session, which still has its context
+and its cache. When there is nothing new to send, it says what is open and costs nothing.
+
+If you stop it, a run fails or the terminal closes, run the same command again. It goes on in the
+same session.
 
 | Argument | Meaning |
 | --- | --- |
 | `[folder]` | The topic folder. Defaults to the current folder. |
 | `--grill` | Start grilling. Asks y/n first if anything is open or unconfirmed. |
 | `--fresh` | Start a new session for this run. |
-| `--resume` | Resume the stage's last session for this run. |
+| `--resume` | Resume the stage's last session. This is the default; with the flag, it stops if there is none. |
 | `--model <name>` | Use this model for the stage, now and in later runs. |
 | `--docs` | Let grilling also update `CONTEXT.md` and `docs/adr/`, through `grill-with-docs`. |
 
-Fact-prep runs on Haiku in a new session each round. Grilling runs on Sonnet and resumes its
-session. The folder you run the first command from becomes the topic's working folder: the model
+Fact-prep runs on Haiku and grilling on Sonnet, each in one session of its own. The folder you run the first command from becomes the topic's working folder: the model
 starts there on every run, and paths in `context.md` are relative to it.
 
 The cost shown is Claude Code's own estimate. A run that is killed reports none; if its session is
@@ -207,7 +208,7 @@ G and V questions work like Q. Lines that don't start with a number go to the mo
 If a comment asks something, the model answers under the fact as `REPLY F5: <text>` rather than
 adding another fact.
 
-Then run `claude-fact-prep` again, or in a session of your own tell the model you answered. `prep.js` lists what isn't recorded yet under
+Then press Enter where `claude-fact-prep` waits, or in a session of your own tell the model you answered. `prep.js` lists what isn't recorded yet under
 `To record:`.
 
 A question can come with no recommendation (`➡️ No recommendation`) when the model has too

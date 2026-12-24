@@ -45,7 +45,7 @@ One set of questions and the user's answers to them. A stage can have many round
 _Avoid_: Batch, turn
 
 **Run**:
-One use of the command: it works out what the topic needs, does that, and stops. A run may not need a model at all.
+One use of the command: it works out what the topic needs, does that, and waits for the answers. A run can hold several rounds, or need no model at all.
 _Avoid_: Cycle
 
 **Lookup**:

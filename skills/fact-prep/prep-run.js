@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // prep-run.js: the `claude-fact-prep` command. Works out what a topic needs next, does
-// that, and stops.
+// that, and waits for the user's answers.
 //
 //   claude-fact-prep [folder] [--grill] [--fresh | --resume] [--model <name>] [--docs]
 //
@@ -16,6 +16,11 @@
 //   5. something is newly answered: run a round
 //   6. new topic: start fact-prep
 //   7. nothing new: say what is open, or what comes next
+//
+// After a round it waits: the user answers in the files and presses Enter, and
+// the next round goes to the same session, which still has its context and its
+// cache. Stopped or killed, the same command goes on in that session. Without a
+// terminal there is nobody to wait for, so it stops after one round.
 //
 // <topic>/.prep-state.json, which only this file writes:
 //   stage     'fact-prep' or 'grilling'
@@ -42,7 +47,7 @@ const USAGE = `usage: claude-fact-prep [folder] [--grill] [--fresh | --resume] [
   folder          the topic folder; the current folder if left out
   --grill         start grilling
   --fresh         start a new session for this run
-  --resume        resume the stage's last session for this run
+  --resume        resume the stage's last session (the default), or stop if there is none
   --model <name>  use this model for the stage, now and in later runs
   --docs          let grilling also update CONTEXT.md and ADRs`;
 
@@ -488,7 +493,7 @@ async function round(ctx, { stage, resume, kind, docs, before }) {
     state.cost += spent;
     saveState(dir, state);
   }
-  const cost = () => say(`Estimated cost: ${spent === null ? 'unknown for this run' : `${dollars(spent)} this run`}, ${dollars(state.cost)} for the topic`);
+  const cost = () => say(`Estimated cost: ${spent === null ? 'unknown for this round' : `${dollars(spent)} this round`}, ${dollars(state.cost)} for the topic`);
 
   const answer = readResult(result);
   if (stopped || code !== 0 || !result || result.is_error || !answer || !recorded) {
@@ -515,7 +520,7 @@ async function round(ctx, { stage, resume, kind, docs, before }) {
   for (const w of answer.warnings) say(`Warning (${WARNINGS[w.kind]}): ${w.text}`);
   report(after);
   if (left.length && !answer.warnings.length) {
-    say('Not recorded, and the model didn\'t say why; run the same command again to send it again:');
+    say('Not recorded, and the model didn\'t say why; it goes out again with the next round:');
     for (const l of left) say(`  ${l}`);
   }
   say(answer.more_questions
@@ -530,6 +535,16 @@ function report(s) {
 }
 
 // ── What this run does ───────────────────────────────────────────────────────
+
+/** Waits for Enter. False when the user stops instead. */
+function waitForAnswers() {
+  const rl = require('readline').createInterface({ input: process.stdin, output: process.stdout });
+  return new Promise((resolve) => {
+    let entered = false;
+    rl.on('close', () => { if (!entered) { say('\nStopped. The same command goes on from here.'); resolve(false); } });
+    rl.question('\nAnswer in the Prep panel, then press Enter here (Ctrl+C stops). ', () => { entered = true; rl.close(); resolve(true); });
+  });
+}
 
 function ask(question) {
   const rl = require('readline').createInterface({ input: process.stdin, output: process.stdout });
@@ -593,6 +608,42 @@ async function main() {
     return o.docs && stage === 'grilling';
   };
 
+  /** Says what comes after a stage with nothing open, unconfirmed or unrecorded. */
+  const sayNext = () => say(state.stage === 'fact-prep'
+    ? 'Fact-prep has nothing left to ask. Next: claude-fact-prep --grill'
+    : 'Grilling has nothing left to ask. Next: run the verify skill in a new Opus session.');
+
+  /** One round if there is something for the model, else a report. False when there is nothing left to wait for. */
+  const step = async (seen) => {
+    const { stage } = state;
+    const answered = seen.record.some((l) => !state.sent.includes(l));
+    if (answered || !started()) {
+      if (o.resume) canResume(stage);
+      const resume = !o.fresh && !!state.sessions[stage];
+      if (answered && !resume && !o.fresh) say(`This command has no ${stage} session for this topic yet; starting one.`);
+      await round(ctx, { stage, resume, kind: answered ? 'answers' : 'new', docs: docsFor(stage), before: seen });
+      return settled();
+    }
+    // Nothing for a model. Answers of "pm" and "oos", and PM replies, prep.js
+    // handles by itself; a real call writes them down.
+    report(seen.notes.length || seen.unclear.length ? status(dir, false) : seen);
+    if (seen.record.length) {
+      say('Already sent, but the model couldn\'t record it; change it to send it again:');
+      for (const l of seen.record) say(`  ${l}`);
+    }
+    if (!seen.unfinished && !seen.record.length) { sayNext(); return false; }
+    say('Nothing new to send.');
+    return true;
+  };
+  /** After a round: false, saying what comes next, when it left nothing to answer or tick. */
+  const settled = () => {
+    const s = status(dir, true);
+    if (s.unfinished || s.record.length) return true;
+    if (started()) sayNext();
+    return false;
+  };
+
+  let going;
   if (state.round) {
     const { stage } = state.round;
     const docs = docsFor(stage) || !!state.round.docs;
@@ -604,11 +655,9 @@ async function main() {
       say(`The last ${stage} round was interrupted; picking it up.`);
     }
     await round(ctx, { stage, resume: !o.fresh, kind: 'interrupted', docs, before: now });
-    if (o.grill && stage === 'fact-prep') say('This finished the interrupted fact-prep round. Run --grill again to start grilling.');
-    return;
-  }
-
-  if (startGrilling) {
+    if (o.grill && stage === 'fact-prep') { say('This finished the interrupted fact-prep round. Run --grill again to start grilling.'); return; }
+    going = settled();
+  } else if (startGrilling) {
     if (o.resume) stop('Grilling hasn\'t started, so it has no session to resume. Run the same command without --resume');
     if (now.unfinished) {
       say('Not everything is settled yet:');
@@ -617,37 +666,15 @@ async function main() {
       if (!await ask('Start grilling anyway? [y/n] ')) { say('Grilling not started.'); return; }
     }
     await round(ctx, { stage: 'grilling', resume: false, kind: 'new', docs: o.docs, before: now });
-    return;
-  }
+    going = settled();
+  } else going = await step(now);
 
-  const { stage } = state;
-  if (now.record.some((l) => !state.sent.includes(l))) {
-    let resume = o.resume || (stage === 'grilling' && !o.fresh);
-    if (o.resume) canResume(stage);
-    if (resume && !state.sessions[stage]) {
-      say('This command hasn\'t run grilling for this topic before; starting a new session.');
-      resume = false;
-    }
-    await round(ctx, { stage, resume, kind: 'answers', docs: docsFor(stage), before: now });
-    return;
+  // These chose the first round's session; the rest stay in it.
+  o.fresh = o.resume = false;
+  while (going && process.stdin.isTTY && await waitForAnswers()) {
+    if (verifying()) { say('Verify has started meanwhile. Its session handles the rest.'); return; }
+    going = await step(status(dir, true));
   }
-
-  if (!started()) {
-    if (o.resume) canResume(stage);
-    await round(ctx, { stage, resume: false, kind: 'new', docs: docsFor(stage), before: now });
-    return;
-  }
-
-  // Nothing for a model. Answers of "pm" and "oos", and PM replies, prep.js
-  // handles by itself; a real call writes them down.
-  report(now.notes.length || now.unclear.length ? status(dir, false) : now);
-  if (now.record.length) {
-    say('Already sent, but the model couldn\'t record it; change it to send it again:');
-    for (const l of now.record) say(`  ${l}`);
-  }
-  if (now.unfinished || now.record.length) say('Nothing new to send.');
-  else if (stage === 'fact-prep') say('Fact-prep has nothing left to ask. Next: claude-fact-prep --grill');
-  else say('Grilling has nothing left to ask. Next: run the verify skill in a new Opus session.');
 }
 
 if (require.main === module) {
