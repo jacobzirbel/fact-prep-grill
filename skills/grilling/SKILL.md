@@ -56,7 +56,7 @@ The script handles `pm` and `oos` answers itself. Record everything under `To re
 
 - `ANSWER`: a fact ending in `(G2)`; if it also overrides a fact, `(G2) (replaces F23)`. Marked `(there was no recommendation to accept)`: ask what they meant.
 - `CORRECTION` with the content: a fact with it, ending in `(replaces F23)`. One asking for another look goes to a sub-agent, as above.
-- `COMMENT`: if it adds something, a new fact; otherwise nothing.
+- `COMMENT`: if it asks something or wants a response, answer under `@replies` as `F12 <answer>`, one line, in plain words; the user reads it under that fact. Add a fact only if the comment settles or reveals something; never a fact just to explain. Otherwise nothing.
 - `(not in facts.md)` or `? unparsed:`: the user's, in a shape the script can't place. Record it if the meaning is plain, otherwise ask.
 - Under `Not items, for you to handle:`: the rest of a chat reply. Something ruled out goes under `@oos` in a few words; a question sent to the PM goes under `@pm` as its number alone. Act on the rest if its meaning is plain, otherwise ask.
 - `PM reply unclear`: show it to the user as printed; they decide whether to ask the PM again or answer it themselves.

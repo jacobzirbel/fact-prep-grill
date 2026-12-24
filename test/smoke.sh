@@ -166,7 +166,7 @@ refused2() { # refused2 <label> <expected error> <input> [flag]
   if out=$(prep2 ${4:-} 2>&1 <<< "$3"); then out="(accepted)"; fi
   check "$1" "$2" "$out"
 }
-refused2 "unknown section" "prep.js: unknown section @fact; use @facts, @questions, @grill, @pm, @oos" \
+refused2 "unknown section" "prep.js: unknown section @fact; use @facts, @questions, @grill, @replies, @pm, @oos" \
   $'@fact\n- F4 Typo.'
 refused2 "@pm with text" "prep.js: an @pm line is a question's number alone, like Q3; prep.js copies its title and recommendation, got: Q1 Who owns it? [Product]" \
   $'@pm\nQ1 Who owns it? [Product]'
@@ -338,5 +338,17 @@ PM reply unclear, for the user (ask the PM again, or answer it yourself):
 Q2 Hm? (PM: Dana, teams, 2026-12-17)' "$(panel .prep/T4)"
 prep4 < /dev/null > /dev/null
 check "inbox: commit says what was seen" 'prep: #T4 Unclear PM replies seen.' "$(git log -1 --format=%s)"
+
+# 17. A reply to a comment goes under its fact, adds no batch and no fact.
+prep6() { "${cmd[@]}" .prep/T6; }
+prep6 > /dev/null <<< $'@facts\n- F1 One.'
+out=$(prep6 <<< $'@replies\nF1 It means one.')
+check "reply to a comment" 'Replied on F1. Open: none. Unconfirmed: F1. Next: F2, Q1, G1.' "$out"
+check "reply in facts.md" '### Batch 1
+
+- [ ] **F1** One.
+REPLY F1: It means one.' "$(cat .prep/T6/facts.md)"
+if out=$(prep6 2>&1 <<< $'@replies\nF9 No such fact.'); then out="(accepted)"; fi
+check "refuses a reply to a missing fact" "prep.js: @replies names F9, which is not in facts.md" "$out"
 
 if [[ $fail -eq 0 ]]; then echo "all passed"; else exit 1; fi

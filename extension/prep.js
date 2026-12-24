@@ -36,12 +36,12 @@ function readLines(file) {
 }
 
 const FACT_RE = /^- \[([ xX])\] (~~)?\*\*(F\d+)\*\* (.*)$/;
-const NOTE_RE = /^(CORRECTION|COMMENT) (F\d+)( \(seen\))?:\s?(.*)$/;
+const NOTE_RE = /^(CORRECTION|COMMENT|REPLY) (F\d+)( \(seen\))?:\s?(.*)$/;
 const BATCH_RE = /^### Batch (\d+)\s*$/;
 
 /**
  * Every fact, struck and out-of-scope ones marked dead, each with the
- * CORRECTION and COMMENT lines that name it.
+ * CORRECTION, COMMENT and REPLY lines that name it.
  * @returns {Map<string, Fact>}
  */
 function parseFacts(lines) {

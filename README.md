@@ -111,6 +111,9 @@ G questions work like Q. Lines that don't start with a number go to the model as
 - `CORRECTION F5: <text>` in `facts.md`, for a fact that's wrong
 - `COMMENT F5: <text>` in `facts.md`, on a ticked fact
 
+If a comment asks something, the model answers under the fact as `REPLY F5: <text>` rather than
+adding another fact.
+
 Then tell the model you answered in the files. `prep.js` lists what isn't recorded yet under
 `To record:`.
 

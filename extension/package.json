@@ -13,6 +13,7 @@
   "files": [
     "extension.js",
     "prep.js",
+    "links.js",
     "README.md"
   ],
   "activationEvents": [

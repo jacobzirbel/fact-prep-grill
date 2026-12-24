@@ -13,6 +13,8 @@
 //   A) Client memory: simple, but lost on reload
 //   B) Server table: survives reload, needs a migration
 //   -> B, because reload loss breaks the main flow.
+//   @replies
+//   F9 A store is the code that reads and writes the database.
 //   @pm
 //   Q3
 //   @oos
@@ -45,6 +47,8 @@
 //   - appends @facts, @questions and @grill to facts.md, questions.md and
 //     grilling.md under one "### Batch N" header
 //   - strikes every fact named by "(replaces Fn)"
+//   - writes each @replies line, "Fn <text>", into facts.md as "REPLY Fn: ..."
+//     for the user: the answer to their comment, without a new fact
 //   - logs each @pm question to pm-questions.md as
 //     "#<ticket> Qn <title> [<recommendation>]", copied from its file
 //   - for an @oos fact number, marks the fact "(out of scope)" and logs its
@@ -274,7 +278,7 @@ function main(argv) {
   const print = (s) => out.push(s + '\n');
 
   // ── Read the sections ──────────────────────────────────────────────────────
-  const sec = { facts: '', questions: '', grill: '', pm: '', oos: '' };
+  const sec = { facts: '', questions: '', grill: '', replies: '', pm: '', oos: '' };
   let input = '';
   if (!peek) {
     releases.push(lock(path.join(root, '.prep')));
@@ -283,8 +287,8 @@ function main(argv) {
   if (mode === 'batch') {
     let section = '';
     for (const line of linesOf(input)) {
-      if (/^@(facts|questions|grill|pm|oos)$/.test(line)) { section = line.slice(1); continue; }
-      if (/^@\S*$/.test(line)) die(`unknown section ${line}; use @facts, @questions, @grill, @pm, @oos`);
+      if (/^@(facts|questions|grill|replies|pm|oos)$/.test(line)) { section = line.slice(1); continue; }
+      if (/^@\S*$/.test(line)) die(`unknown section ${line}; use @facts, @questions, @grill, @replies, @pm, @oos`);
       if (!section) {
         if (blank(line)) continue;
         die(`text before the first @section: ${line}`);
@@ -476,6 +480,19 @@ function main(argv) {
       else if (out.length) { const b = out[out.length - 1]; b.rows.push(row); b.text = ''; }
     }
     return out;
+  }
+
+  /** Adds "<KIND> Fn: <text>" after the last line of the fact's batch. */
+  function addNote(id, kind, note) {
+    const lines = read(factsFile).split('\n');
+    const factRe = new RegExp(`^- \\[[ xX]\\] (~~)?\\*\\*${id}\\*\\* `);
+    let end = lines.findIndex((l) => factRe.test(l));
+    for (let i = end + 1; i < lines.length; i++) {
+      if (lines[i].startsWith('### ')) break;
+      if (lines[i].trim()) end = i;
+    }
+    lines.splice(end + 1, 0, `${kind} ${id}: ${note.replace(/\s+/g, ' ')}`);
+    write(factsFile, lines.join('\n'));
   }
 
   /** Marks a live fact "(out of scope)" and logs its text. */
@@ -681,7 +698,7 @@ function main(argv) {
     pending();
     return finish();
   }
-  if (!facts && !questions && !grill && blank(pm) && blank(oos)) {
+  if (!facts && !questions && !grill && blank(sec.replies) && blank(pm) && blank(oos)) {
     if (!anyTicketFile()) die(`nothing for ${ticket} yet, and nothing to write. A new ticket starts at F1, Q1, G1`);
     const did = [replyNote.split('\n')[0], keywordNote].filter(Boolean).join(' ');
     if (did) print(did);
@@ -764,17 +781,7 @@ function main(argv) {
     if (errors.length) die(`nothing written; fix these and send the reply again:\n${errors.join('\n')}\n\n${FORMAT}`);
 
     for (const n of ticks) rewrite(factsFile, (l) => l.replace(new RegExp(`^- \\[ \\] (\\*\\*F${n}\\*\\* )`), '- [x] $1'));
-    for (const [id, kind, note] of notes) {
-      const lines = read(factsFile).split('\n');
-      const factRe = new RegExp(`^- \\[[ xX]\\] \\*\\*${id}\\*\\* `);
-      let end = lines.findIndex((l) => factRe.test(l));
-      for (let i = end + 1; i < lines.length; i++) {
-        if (lines[i].startsWith('### ')) break;
-        if (lines[i].trim()) end = i;
-      }
-      lines.splice(end + 1, 0, `${kind} ${id}: ${note.replace(/\s+/g, ' ')}`);
-      write(factsFile, lines.join('\n'));
-    }
+    for (const [id, kind, note] of notes) addNote(id, kind, note);
     for (const [p, n, answer] of given) {
       const re = new RegExp(`^ANSWER ${p}${n}:[ \\t]*((pm|pm question)[.!]?)?[ \\t]*$`, 'i');
       rewrite(qfile(p), (l) => (re.test(l) ? `ANSWER ${p}${n}: ${answer}` : l));
@@ -916,6 +923,15 @@ function main(argv) {
     oosFacts.push(n);
   }
 
+  const replies = [];
+  for (const line of sec.replies.split('\n')) {
+    if (blank(line)) continue;
+    const m = /^(F[0-9]+) (.*\S)/.exec(line);
+    if (!m) die(`an @replies line is 'F3 <answer>', got: ${line}`);
+    if (factLine(m[1].slice(1)) === '') die(`@replies names ${m[1]}, which is not in facts.md`);
+    replies.push([m[1], m[2]]);
+  }
+
   // ── Write ──────────────────────────────────────────────────────────────────
   let batch = 0;
   let oosText = false;
@@ -935,6 +951,11 @@ function main(argv) {
   for (const [old, n] of replaces) {
     const re = new RegExp(`^- (\\[[ xX]\\]) (\\*\\*F${old}\\*\\* [\\s\\S]*)$`);
     rewrite(factsFile, (l) => l.replace(re, `- $1 ~~$2~~ replaced by F${n}`));
+  }
+
+  for (const [id, text] of replies) {
+    addNote(id, 'REPLY', text);
+    touched.add(factsFile);
   }
 
   for (const { text } of pmLines) {
@@ -962,6 +983,7 @@ function main(argv) {
   let summary = '';
   if (batch) summary = `Batch ${batch}: ${parts.join(', ')} appended.`;
   for (const [old] of replaces) summary += ` Struck F${old}.`;
+  if (replies.length) summary += ` Replied on ${[...new Set(replies.map(([id]) => id))].join(', ')}.`;
   for (const n of oosFacts) summary += ` F${n} out of scope.`;
   for (const x of oosQs) summary += ` ${x} out of scope.`;
   for (const { id } of pmLines) summary += ` ${id} waiting on PM.`;

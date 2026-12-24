@@ -6,6 +6,7 @@ const vscode = require('vscode');
 const path = require('path');
 const crypto = require('crypto');
 const prep = require('./prep');
+const { basesFor, linkify, annotate } = require('./links');
 
 /** @typedef {import('./prep').Ticket} Ticket */
 
@@ -141,12 +142,12 @@ const factPending = (f) => !!peekOk()?.unconfirmed.includes(f.id);
 const questionPending = (q) => !!peekOk()?.open.includes(q.id) && !q.answer.length;
 const pending = (t, item) => (t === 'facts' ? factPending(item) : questionPending(item));
 
-/** Live facts: the latest batch, and pending ones from earlier batches. */
+/** Live facts: the latest batch, and pending or replied-to ones from earlier batches. */
 function factList() {
   if (!ticket) return [];
   const facts = [...ticket.facts.values()].filter((f) => !f.dead);
   const latest = latestBatch(facts);
-  return facts.filter((f) => f.batch === latest || factPending(f));
+  return facts.filter((f) => f.batch === latest || factPending(f) || f.notes.some((n) => n.kind === 'REPLY'));
 }
 
 /** Questions (questions.md, then grilling.md): the latest batch, and any still open or with PM. */
@@ -186,6 +187,7 @@ async function onMessage(msg) {
   // The page's script has loaded: send every region, in case an update went
   // out before it could listen.
   if (msg.type === 'ready') { if (shown) panel?.webview.postMessage({ type: 'update', regions: shown }); return; }
+  if (msg.type === 'open') { await open(msg); return; }
   if (!dir || !ticket) { idle(); return; }
   if (msg.type === 'tab' || msg.type === 'nav') {
     if (msg.type === 'tab') tab = msg.tab;
@@ -217,6 +219,23 @@ async function onMessage(msg) {
   // Brings To record and the status line up to date. Starting it also voids
   // any refresh already running, which read the files before this edit.
   if (wrote) refresh();
+}
+
+/** Opens a linked file beside the panel, on its cited lines. */
+async function open({ file, line, end }) {
+  const uri = vscode.Uri.file(file);
+  try {
+    if ((await vscode.workspace.fs.stat(uri)).type & vscode.FileType.Directory) {
+      await vscode.commands.executeCommand('revealInExplorer', uri);
+      return;
+    }
+    /** @type {import('vscode').TextDocumentShowOptions} */
+    const options = { viewColumn: panel?.viewColumn === vscode.ViewColumn.One ? vscode.ViewColumn.Beside : vscode.ViewColumn.One };
+    if (line) options.selection = new vscode.Range(line - 1, 0, end - 1, Number.MAX_SAFE_INTEGER);
+    await vscode.window.showTextDocument(uri, options);
+  } catch (e) {
+    vscode.window.showErrorMessage(`Prep: ${e instanceof Error ? e.message : e}`);
+  }
 }
 
 const idle = () => { panel?.webview.postMessage({ type: 'idle' }); };
@@ -290,7 +309,18 @@ function applyLocally(msg) {
 // ── Rendering ────────────────────────────────────────────────────────────────
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/`([^`]+)`/g, '<code>$1</code>');
+/** Folders a cited path may be relative to; set by render() for its ticket. */
+let bases = [];
+const inline = (s) => annotate(linkify(esc(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/`([^`]+)`/g, '<code>$1</code>'), bases), describe);
+
+/** What a fact or question number refers to, for its hover. */
+function describe(id) {
+  const f = ticket?.facts.get(id);
+  if (f) return f.text.replace(/~~/g, '');
+  const q = ticket?.questions.get(id);
+  if (!q) return undefined;
+  return q.answer.length ? `${q.title}\nAnswer: ${q.answer.join(' ')}` : q.title;
+}
 
 /** Just enough markdown for prep.js's questions: paragraphs, "- " lists, bold, code. */
 function md(lines) {
@@ -308,9 +338,11 @@ function md(lines) {
   return list ? html + '</ul>' : html;
 }
 
+const NOTE_LABEL = { CORRECTION: 'Correction', COMMENT: 'Comment', REPLY: '↳ Reply' };
+
 function notes(f) {
   if (!f.notes.length) return '';
-  const li = f.notes.map((x) => `<li>${x.kind === 'CORRECTION' ? 'Correction' : 'Comment'}: ${inline(x.text)}`
+  const li = f.notes.map((x) => `<li${x.kind === 'REPLY' ? ' class="reply"' : ''}>${NOTE_LABEL[x.kind]}: ${inline(x.text)}`
     + `${x.seen ? ' <span class="badge">seen</span>' : ''}</li>`);
   return `<ul class="notes">${li.join('')}</ul>`;
 }
@@ -411,6 +443,7 @@ function nav(i, n, left) {
 function render() {
   if (!panel || !ticket) return;
   const p = ticket.peek;
+  bases = basesFor(ticket.dir, (vscode.workspace.workspaceFolders || []).map((w) => w.uri.fsPath));
   let main;
   const facts = factList();
   const questions = questionList();
@@ -468,6 +501,8 @@ function render() {
   .done { font-weight: normal; color: var(--vscode-testing-iconPassed, var(--vscode-descriptionForeground)); }
   .notes { margin: 0 0 8px; padding-left: 18px; color: var(--vscode-descriptionForeground); }
   .answer { margin-top: 8px; }
+  .reply { color: var(--vscode-foreground); }
+  .ref { border-bottom: 1px dotted currentColor; cursor: help; }
   .badge { font-weight: normal; font-size: 0.85em; color: var(--vscode-descriptionForeground); }
   label { display: block; margin-top: 10px; color: var(--vscode-descriptionForeground); }
   textarea { width: 100%; box-sizing: border-box; font-family: inherit; font-size: inherit;
@@ -477,6 +512,7 @@ function render() {
   button { color: var(--vscode-button-foreground); background: var(--vscode-button-background); border: none; padding: 4px 10px; cursor: pointer; }
   button.secondary { color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); }
   button:disabled { opacity: 0.4; cursor: default; }
+  a { color: var(--vscode-textLink-foreground); }
   .warn { color: var(--vscode-editorWarning-foreground); }
   .empty { color: var(--vscode-descriptionForeground); }
   .record { white-space: pre-wrap; background: var(--vscode-textCodeBlock-background); padding: 8px; }
@@ -558,6 +594,12 @@ function render() {
   };
 
   document.body.addEventListener('click', (e) => {
+    const link = e.target.closest('a[data-file]');
+    if (link) {
+      e.preventDefault();
+      const { file, line, end } = link.dataset;
+      return vscode.postMessage({ type: 'open', file, line: Number(line || 0), end: Number(end || 0) });
+    }
     const b = e.target.closest('button[data-act]');
     if (!b || b.disabled) return;
     switch (b.dataset.act) {

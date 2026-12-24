@@ -30,6 +30,8 @@ B) Server table: survives reload, needs a migration
 -> B, because reload loss breaks the main flow.
 Q8 Should the UI show the retry count?
 -> none
+@replies
+F9 A store is the code that reads and writes the database.
 @oos
 Bulk retry UI
 EOF
@@ -42,6 +44,8 @@ Include only the sections you need, and keep `'EOF'` quoted. Number new items fr
 One line each, specific, and could be proven wrong. If your reading of the goal is non-trivial, make it F1. Never restate a fact.
 
 - From a lookup: cite it, `(src: file:lines)`.
+- Something the work would reuse or change doesn't exist: say so and cite the search, `No shared retry helper. (src: grep retry, backoff in src/)`. Search at least two likely names first.
+- Existing code the work should copy: name the closest example, `Closest pattern for a capped retry: upload client. (src: upload/client.ts:40-62)`. One per kind of change, none if nothing is close.
 - Recording an answer: end in its question, `(Q6)`.
 - Replacing a fact, only on the user's correction or answer: end in `(replaces F12)`, last on the line. An answer that also replaces a fact carries both: `(Q6) (replaces F12)`.
 - A likely answer you didn't look up: write it as a plain fact, but only if getting it wrong would cost rework or a wrong result.
@@ -64,7 +68,7 @@ The script handles `pm` and `oos` answers itself. Record everything under `To re
 - `ANSWER`: a fact ending in `(Q4)`. Marked `(there was no recommendation to accept)`: ask what they meant.
 - `CORRECTION` with the right content: a new fact with it, ending in `(replaces F12)`. Don't look it up.
 - `CORRECTION` asking for another look: look, then write what you found with its `(src: ...)`, ending in `(replaces F12)`.
-- `COMMENT`: if it adds something, a new fact; otherwise nothing.
+- `COMMENT`: if it asks something or wants a response (`what does this mean`, `?`, `is that bad?`), answer under `@replies` as `F12 <answer>`, one line, in plain words; the user reads it under that fact. Add a fact only if the comment settles or reveals something the work depends on; never a fact just to explain. Otherwise nothing.
 - `(not in facts.md)` or `? unparsed:`: the user's, in a shape the script can't place. Record it if the meaning is plain, otherwise ask.
 - Under `Not items, for you to handle:`: the rest of a chat reply. Something ruled out goes under `@oos` in a few words; a question sent to the PM goes under `@pm` as its number alone. Act on the rest if its meaning is plain, otherwise ask.
 - `PM reply unclear`: show it to the user as printed; they decide whether to ask the PM again or answer it themselves.
