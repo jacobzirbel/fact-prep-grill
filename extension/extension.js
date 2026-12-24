@@ -415,12 +415,19 @@ function questionCard(q, i, n, left) {
   const editable = isOpen || isPm;
   // "-> none" renders as "No recommendation": nothing to accept.
   const noRec = q.rec.join(' ').trim() === 'No recommendation';
+  const options = prep.optionsOf(q);
+  // Lettered options are picked one by one, so they replace "Use recommendation".
+  const optionButtons = options.map((o) => {
+    const label = `${o.letter}${o.recommended ? ' (recommended)' : ''}`;
+    return `<button class="secondary" data-act="option" data-text="${esc(`${o.letter}) ${o.text}`)}" aria-label="${esc(`${label}: ${o.text}`)}">${esc(label)}</button>`;
+  });
   const answer = editable ? `
+      ${optionButtons.length ? `<div class="row" role="group" aria-label="Fill the answer with an option">${optionButtons.join('')}</div>` : ''}
       <label for="answer">Answer</label>
       <textarea id="answer" rows="4" data-draft="${id}:answer">${esc(q.answer.join('\n'))}</textarea>
       <div class="row">
         <button data-act="answer" data-id="${id}">Save answer</button>
-        ${noRec ? '' : '<button class="secondary" data-act="acceptRec">Use recommendation</button>'}
+        ${noRec || optionButtons.length ? '' : '<button class="secondary" data-act="acceptRec">Use recommendation</button>'}
         <button class="secondary" data-act="quick" data-text="pm question" data-id="${id}">PM question</button>
         <button class="secondary" data-act="quick" data-text="out of scope" data-id="${id}">Out of scope</button>
       </div>
@@ -589,6 +596,14 @@ function render() {
     t.setSelectionRange(caret[0], caret[1], caret[2]);
     t.scrollTop = caret[3];
   };
+  /** Puts text in the answer box as a draft, to edit or save. */
+  const fillAnswer = (text) => {
+    const a = document.getElementById('answer');
+    a.value = text;
+    drafts[a.dataset.draft] = a.value;
+    keep();
+    a.focus();
+  };
   const sent = (id) => {
     for (const k of Object.keys(drafts)) if (k.startsWith(id + ':')) delete drafts[k];
     keep();
@@ -634,14 +649,8 @@ function render() {
     switch (b.dataset.act) {
       case 'tab': return vscode.postMessage({ type: 'tab', tab: b.dataset.tab });
       case 'nav': return vscode.postMessage({ type: 'nav', delta: Number(b.dataset.delta) });
-      case 'acceptRec': {
-        const a = document.getElementById('answer');
-        a.value = document.getElementById('rec').value;
-        drafts[a.dataset.draft] = a.value;
-        keep();
-        a.focus();
-        return;
-      }
+      case 'acceptRec': return fillAnswer(document.getElementById('rec').value);
+      case 'option': return fillAnswer(b.dataset.text);
     }
     const msg = message(b);
     if (!msg) return; // an empty box: nothing to save

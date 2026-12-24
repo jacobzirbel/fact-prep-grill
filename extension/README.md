@@ -9,9 +9,11 @@ The panel has two tabs:
   be unticked or get another comment. Each fact is labelled by where it came from: `from code`
   (it cites `(src: ...)`), `your answer` (it cites `(Qn)` or `(Gn)`), `your
   correction` (only `(replaces Fn)`), or `model claim` (no citation).
-- **Questions**: open questions from `questions.md`, then `grilling.md`. Write an answer, start
-  from the recommendation, or mark it a PM question or out of scope. A closed question shows its
-  answer.
+- **Questions**: open questions from `questions.md`, then `grilling.md`. Write an answer, or
+  mark it a PM question or out of scope. If the question has lettered options, a button for each
+  (A, B, C) fills the answer box with that option, to edit or save; the recommended one is marked.
+  Otherwise, `Use recommendation` fills the box with the recommendation. A closed question shows
+  its answer.
 
 Prev/Next walk the latest batch plus anything still pending from earlier batches. The panel opens
 on the first pending item and moves to the next one after each confirm, correction or answer.

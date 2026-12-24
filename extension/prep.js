@@ -17,6 +17,7 @@ const path = require('path');
  *             dead: boolean, notes: Note[] }} Fact
  * @typedef {{ id: string, title: string, body: string[], rec: string[], batch: number,
  *             answer: string[], answerLine: number, answerEnd: number, file: string }} Question
+ * @typedef {{ letter: string, text: string, recommended: boolean }} Option
  * @typedef {{ ok: true, status: string, open: string[], pm: string[],
  *             unconfirmed: string[], toRecord: string[] }} PeekOk
  * @typedef {{ ok: false, error: string }} PeekFail
@@ -108,6 +109,49 @@ function parseQuestions(lines, file) {
     while (x.rec.length && !x.rec[x.rec.length - 1].trim()) x.rec.pop();
   }
   return qs;
+}
+
+/** "- **A)** text" as prep.js writes it, or a hand-written "A) text". */
+const OPTION_RE = /^(?:- )?(?:\*\*)?([A-Z])\)(?:\*\*)?\s+(.*)$/;
+
+/**
+ * The question's lettered options as plain text, a wrapped one joined to one
+ * line. prep.js puts a blank line before a wrapped line, so everything up to
+ * the next option belongs to this one. After the last option, a new paragraph
+ * could also be a closing remark: it counts only if indented or if it starts
+ * in lower case.
+ * @returns {Option[]}
+ */
+function optionsOf(q) {
+  /** @type {{ letter: string, lines: string[] }[]} */
+  const found = [];
+  const last = q.body.reduce((at, l, i) => (OPTION_RE.test(l) ? i : at), -1);
+  for (let i = 0; i < q.body.length; i++) {
+    const l = q.body[i];
+    const m = OPTION_RE.exec(l);
+    if (m) { found.push({ letter: m[1], lines: [m[2]] }); continue; }
+    if (!found.length || !l.trim()) continue;
+    if (i > last && !q.body[i - 1].trim() && !/^(\s|[a-z])/.test(l)) break;
+    found[found.length - 1].lines.push(l);
+  }
+  const rec = recommendedLetter(q.rec.join(' '));
+  return found.map(({ letter, lines }) => ({
+    letter,
+    // Bold markers go, but not a ** inside code, such as a glob.
+    text: oneLine(lines.join(' ')).replace(/(`[^`]*`)|\*\*(.+?)\*\*/g, (_, code, bold) => code || bold),
+    recommended: letter === rec,
+  }));
+}
+
+/**
+ * The option letter a recommendation starts with ("A", "A, ...", "A) ...",
+ * "A because ..."), or null when unclear: "A server table", "A or B", "A, B".
+ */
+function recommendedLetter(rec) {
+  const m = /^([A-Z])(?:[,.:;)]+(?=\s|$)|\s+(?=because\b|since\b|[-–—(])|$)(.*)$/.exec(oneLine(rec.replace(/\*\*/g, '')));
+  if (!m) return null;
+  const another = /^\W*(?:(?:or|and)\s+[A-Z]\b|[A-Z](?:[,.:;)]|\s+(?:or|and|because|since)\b|$))/;
+  return another.test(m[2]) ? null : m[1];
 }
 
 // ── prep.js --peek ───────────────────────────────────────────────────────────
@@ -285,4 +329,4 @@ function answer(q, text) {
   });
 }
 
-module.exports = { ticketOf, load, tick, addNote, answer };
+module.exports = { ticketOf, load, parseQuestions, optionsOf, tick, addNote, answer };
