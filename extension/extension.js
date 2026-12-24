@@ -212,6 +212,8 @@ async function onMessage(msg) {
     refresh(); // part of an edit may have landed; catch up with the files
   }
   if (wrote) {
+    // Before render(): it refills the boxes from the drafts the page still has.
+    panel?.webview.postMessage({ type: 'saved', id: msg.id });
     applyLocally(msg);
     if (msg.type === 'confirm' || msg.type === 'correct' || msg.type === 'answer') advance(tab, msg.id);
   }
@@ -548,7 +550,8 @@ function render() {
   const val = (id) => { const el = document.getElementById(id); return el ? el.value : ''; };
 
   // The panel re-renders whenever a topic file changes, which can be while
-  // you type. Drafts are kept per item and field, and dropped once sent.
+  // you type. Drafts are kept per item and field, and dropped once the
+  // extension says they are in the file.
   const drafts = (vscode.getState() || {}).drafts || {};
   const keep = () => vscode.setState({ drafts });
   const fill = () => {
@@ -607,8 +610,15 @@ function render() {
     keep();
     a.focus();
   };
-  const sent = (id) => {
-    for (const k of Object.keys(drafts)) if (k.startsWith(id + ':')) delete drafts[k];
+  // The item's drafts as they were when its edit was sent. Anything typed
+  // after that isn't in the file, so it stays.
+  let sent = {};
+  const send = (id) => {
+    sent = Object.fromEntries(Object.entries(drafts).filter(([k]) => k.startsWith(id + ':')));
+  };
+  const saved = (id) => {
+    for (const [k, v] of Object.entries(sent)) if (k.startsWith(id + ':') && drafts[k] === v) delete drafts[k];
+    sent = {};
     keep();
   };
 
@@ -622,6 +632,7 @@ function render() {
   };
   window.addEventListener('message', (e) => {
     if (e.data && e.data.type === 'idle') { for (const x of held) x.disabled = false; held = []; }
+    if (e.data && e.data.type === 'saved') saved(e.data.id);
     if (e.data && e.data.type === 'update') update(e.data.regions);
   });
 
@@ -657,7 +668,7 @@ function render() {
     }
     const msg = message(b);
     if (!msg) return; // an empty box: nothing to save
-    sent(msg.id);
+    send(msg.id);
     hold();
     vscode.postMessage(msg);
   });
