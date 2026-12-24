@@ -1,13 +1,13 @@
 # fact-prep-grill
 
-Prepares a topic for building, from the VS Code terminal. A cheap model lays out the facts and
-open questions; you read every line; a better model grills you on the gaps; a strong one checks
-the facts against the code and writes the spec.
+Prepares a topic for building, from the VS Code terminal. Fact-prep lays out the facts and
+open questions; you read every line; grilling questions you on the gaps; verify checks the facts
+against the code and writes the spec. Which model runs each stage is [in flux](#models).
 
 - `skills/fact-prep/` — the fact-prep skill, `prep.js`, the only write path for the topic files,
   and `prep-run.js`, the `claude-fact-prep` command
 - `skills/grilling/` — grilling. Starts from `facts.md` when fact-prep built one
-- `skills/verify/` — verify, which you run by hand on Opus
+- `skills/verify/` — verify, which you run by hand
 - `test/` — tests for `prep.js` and the command (see [Tests](#tests))
 - `extension/` — VS Code editor for the files: one fact or question on screen at a time
 - `deploy.sh` — packages and installs the extension, then checks the installed skills match
@@ -44,16 +44,38 @@ same session.
 | `--model <name>` | Use this model for the stage, now and in later runs. |
 | `--docs` | Let grilling also update `CONTEXT.md` and `docs/adr/`, through `grill-with-docs`. |
 
-Fact-prep and grilling both run on Sonnet, each in one session of its own. The folder you run the first command from becomes the topic's working folder: the model
-starts there on every run, and paths in `context.md` are relative to it.
+Fact-prep and grilling each run in one session of their own.
+
+**Working folder:** the folder you are in when a topic's first session starts, usually the project's
+root. The command prints it then and uses it on every later run, wherever you run it from. Paths in
+`context.md` are relative to it. It can't be the topic folder or one below it: the command stops
+before calling the model and says so. Checking a topic's status from inside its folder works.
+
+**Shared context:** your `CLAUDE.md` files are kept out of these runs. For what every topic needs,
+write `prep-context.md` in the folder above the topics, beside `pm-questions.md`: a few lines
+pointing at files such as `GLOSSARY.md`, with paths relative to the working folder. Each new
+fact-prep and grilling session is told to read it first.
 
 The cost shown is Claude Code's own estimate. A run that is killed reports none; if its session is
 resumed, its cost is counted then.
 
-**What the model may do:** read and search files, run `prep.js`, and in grilling start a Sonnet
-lookup. Anything else is refused, with one line saying what. Your own settings are left out of these
-runs, so your `allow` rules don't widen the list; your `deny` rules, `env` and sign-in settings
-still apply.
+**What the model may do:** read and search files, run `prep.js`, and in grilling start a
+lookup. Anything else is refused, with one line saying what. So is `prep.js --reply`, which is only
+for what you say in chat. Settings files are left out of these runs, so your `allow` rules and hooks
+don't apply. The `deny` rules, `env` and sign-in settings in your user `settings.json`
+(`~/.claude/settings.json`) are carried over; a project's settings, its `deny` rules included, are not.
+
+### Models
+
+The model for each stage is in flux. The current defaults:
+
+| Stage | Model |
+| --- | --- |
+| Fact-prep | Sonnet |
+| Grilling | Sonnet, also for lookups |
+| Verify | Opus, which you pick yourself when you open the session |
+
+`--model` changes it for one topic's fact-prep or grilling.
 
 ### Calling it `claude-fact-prep`
 
@@ -74,7 +96,7 @@ function claude-fact-prep {
 
 ## Verify
 
-When grilling has nothing left to ask, open a new Opus session and run the `verify` skill on the
+When grilling has nothing left to ask, open a new session and run the `verify` skill on the
 topic folder. It checks every fact against the code, asks about the problems as V questions in the
 panel, and writes `spec.md` assuming its own recommendations. Parts of the spec that depend on a
 question carry its number, like `(V3)`. Answer, then tell the same session: it records the
@@ -90,6 +112,7 @@ A topic is any folder, and its name is the folder's name:
 <any folder>/
   pm-questions.md     shared by the topics in this folder
   pm-inbox.md
+  prep-context.md     optional, read first by every new session
   my-topic/
     context.md        what you want, and paths to anything to read
     facts.md

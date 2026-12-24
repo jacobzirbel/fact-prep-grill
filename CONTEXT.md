@@ -25,13 +25,20 @@ _Avoid_: Default, suggestion
 The fact a recommendation would become, written along with the question when no more questions would follow. Accepting every recommendation turns the drafts into facts without a model; any other answer drops them.
 _Avoid_: Provisional fact
 
+**Working folder**:
+The folder a topic's paths are relative to and its sessions start in. Fixed when the first session starts, and never the topic folder itself.
+_Avoid_: Root, repo
+
+**Shared context**:
+What every topic in a folder needs to know, kept in `prep-context.md` beside the PM files. Each new fact-prep and grilling session reads it first.
+
 **Out of scope**:
 Ruled out by the user for this topic, so no stage raises it again.
 
 ### The process
 
 **Stage**:
-One of the three phases a topic goes through: fact-prep, grilling, verify. Only the user moves a topic to the next stage.
+One of the three phases a topic goes through: fact-prep, grilling, verify. Only the user moves a topic to the next stage. Which model runs each stage is in flux; the README lists the current defaults.
 _Avoid_: Step, phase
 
 **Fact-prep**:
@@ -53,7 +60,7 @@ One use of the command: it works out what the topic needs, does that, and waits 
 _Avoid_: Cycle
 
 **Lookup**:
-A narrow search for one missing fact, made by a cheaper model when the user asks for it during grilling.
+A narrow search for one missing fact, made by a separate agent when the user asks for it during grilling.
 
 **Gap cause**:
 The reason an earlier stage missed what a V question raises: branch never opened, wrong fact, shallow read, or code changed since.
