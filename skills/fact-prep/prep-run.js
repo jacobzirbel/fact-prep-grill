@@ -323,6 +323,9 @@ function promptFor({ stage, docs, resume, kind, dir, cwd }) {
   else parts.push('Headless run.', ...(docs ? ['Also keep the docs up to date, with the domain-modeling:domain-modeling skill.'] : []));
   parts.push(`Topic folder: ${topic}`);
   parts.push(`Script: node ${scriptForModel()} (use this path wherever a skill names prep.js)`);
+  // The user's CLAUDE.md is kept out of these runs; this is the topics' own version.
+  const shared = path.join(path.dirname(dir), 'prep-context.md');
+  if (!resume && isFile(shared)) parts.push(`Before anything else, read ${slashes(shared)}. Its paths are relative to ${slashes(cwd)}.`);
   const hasFacts = isFile(path.join(dir, 'facts.md'));
   const record = 'Run the script with < /dev/null first, and record everything it lists under "To record:" in your next call.';
   if (kind === 'interrupted') parts.push(`The last run was interrupted, and may have recorded part of its round. ${record} Then finish the round.`);

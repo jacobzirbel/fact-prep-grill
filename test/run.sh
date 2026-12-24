@@ -184,6 +184,7 @@ for d in new new/below; do
 done
 check "and claude isn't called" no "$([[ -e call.json ]] && echo yes || echo no)"
 rmdir new/below
+echo 'Terms: docs/GLOSSARY.md' > prep-context.md
 check "a first round" "Fact-prep, sonnet, new session
 Working folder: $tmp"'
   prep.js status
@@ -198,6 +199,7 @@ If you accept every recommendation: more questions would follow.
 Estimated cost: $0.020 this round, $0.020 for the topic
 exit 0' "$(prep new)"
 has "prompt: skill and mode" '/fact-prep:fact-prep Headless run.' "$(call c.prompt)"
+has "prompt: shared context" "Before anything else, read $tmp/prep-context.md. Its paths are relative to $tmp." "$(call c.prompt)"
 has "prompt: topic folder" "Topic folder: $tmp/new" "$(call c.prompt)"
 check "settings: only deny rules and sign-in carry over" '{"disableBundledSkills":true,"env":{"A":"1"},"permissions":{"deny":["Read(~/.ssh/**)"]}}' "$(call 'JSON.stringify(c.settings)')"
 check "settings: no source is loaded" '[""]' "$(call "JSON.stringify([at('--setting-sources')])")"
@@ -219,6 +221,7 @@ EOF
 out=$(prep new)
 has "a second fact-prep round resumes the session" 'Fact-prep, sonnet, resumed session' "$out"
 check "the working folder is printed once" 0 "$(grep -c '^Working folder' <<< "$out")"
+check "a resumed session isn't told again" 'false' "$(call "c.prompt.includes('prep-context.md')")"
 check "the same session" "$id" "$(call "at('--resume')")"
 has "cost adds up" '$0.010 this round, $0.030 for the topic' "$out"
 echo 'result(0.04)' > play.js
@@ -240,6 +243,8 @@ has "a failed run shows its error" 'API is down' "$out"
 has "a failed run says what to do" 'Run the same command again' "$out"
 has "a failed run counts its cost" '$0.050 this round, $0.10 for the topic' "$out"
 has "a failed run exits 1" 'exit 1' "$out"
+has "a new grilling session is told too" "read $tmp/prep-context.md" "$(call c.prompt)"
+rm prep-context.md
 id=$(state new s.sessions.grilling.id)
 check "tools: grilling" 'Read,Grep,Glob,Bash,Skill,Task' "$(call "at('--tools')")"
 echo "result(0.08)" > play.js
