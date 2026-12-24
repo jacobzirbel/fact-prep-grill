@@ -316,7 +316,11 @@ const inline = (s) => annotate(linkify(esc(s).replace(/\*\*(.+?)\*\*/g, '<strong
 /** What a fact or question number refers to, for its hover. */
 function describe(id) {
   const f = ticket?.facts.get(id);
-  if (f) return f.text.replace(/~~/g, '');
+  if (f) {
+    // A struck line ends "~~ replaced by F9"; say so up front.
+    const struck = /^(.*?)~~ replaced by (F\d+)(.*)$/.exec(f.text);
+    return struck ? `(struck, replaced by ${struck[2]}) ${struck[1]}${struck[3]}` : f.text;
+  }
   const q = ticket?.questions.get(id);
   if (!q) return undefined;
   return q.answer.length ? `${q.title}\nAnswer: ${q.answer.join(' ')}` : q.title;
@@ -502,7 +506,11 @@ function render() {
   .notes { margin: 0 0 8px; padding-left: 18px; color: var(--vscode-descriptionForeground); }
   .answer { margin-top: 8px; }
   .reply { color: var(--vscode-foreground); }
-  .ref { border-bottom: 1px dotted currentColor; cursor: help; }
+  .ref { border-bottom: 1px dotted currentColor; cursor: pointer; }
+  #tip { position: fixed; z-index: 1; max-width: min(420px, calc(100vw - 24px)); max-height: 50vh; overflow: auto;
+    box-sizing: border-box; padding: 8px 10px; white-space: pre-wrap; font-weight: normal; font-size: var(--vscode-font-size);
+    color: var(--vscode-editorHoverWidget-foreground); background: var(--vscode-editorHoverWidget-background);
+    border: 1px solid var(--vscode-editorHoverWidget-border); border-radius: 4px; }
   .badge { font-weight: normal; font-size: 0.85em; color: var(--vscode-descriptionForeground); }
   label { display: block; margin-top: 10px; color: var(--vscode-descriptionForeground); }
   textarea { width: 100%; box-sizing: border-box; font-family: inherit; font-size: inherit;
@@ -523,6 +531,7 @@ function render() {
   <div class="status" id="r-status">${regions.status}</div>
   <div id="r-main">${regions.main}</div>
   <div id="r-record">${regions.record}</div>
+  <div id="tip" hidden></div>
 <script nonce="${nonce}">
   const vscode = acquireVsCodeApi();
   const val = (id) => { const el = document.getElementById(id); return el ? el.value : ''; };
@@ -542,9 +551,28 @@ function render() {
     if (t instanceof HTMLTextAreaElement && t.dataset.draft) { drafts[t.dataset.draft] = t.value; keep(); }
   });
 
+  // Hovering (or clicking) a fact or question number shows what it refers to.
+  // Drawn here: the built-in title tooltip doesn't reliably appear in a webview.
+  const tip = document.getElementById('tip');
+  const showTip = (e) => {
+    if (tip.contains(e.target)) return;
+    const ref = e.target.closest('.ref');
+    if (!ref) { tip.hidden = true; return; }
+    tip.textContent = ref.dataset.tip;
+    tip.hidden = false;
+    const at = ref.getBoundingClientRect();
+    tip.style.left = Math.max(8, Math.min(at.left, window.innerWidth - tip.offsetWidth - 8)) + 'px';
+    const below = at.bottom + tip.offsetHeight <= window.innerHeight;
+    tip.style.top = Math.max(8, below ? at.bottom : at.top - tip.offsetHeight) + 'px';
+  };
+  document.body.addEventListener('mouseover', showTip);
+  document.body.addEventListener('click', showTip);
+  document.documentElement.addEventListener('mouseleave', () => { tip.hidden = true; });
+
   // Swaps in the regions that changed. If the box you're typing in is
   // redrawn, its draft, focus, caret and scroll come back.
   const update = (regions) => {
+    tip.hidden = true; // its number may be gone
     const a = document.activeElement;
     const key = a instanceof HTMLTextAreaElement ? a.dataset.draft : undefined;
     const caret = key ? [a.selectionStart, a.selectionEnd, a.selectionDirection, a.scrollTop] : null;
