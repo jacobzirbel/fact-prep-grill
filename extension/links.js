@@ -73,7 +73,7 @@ function annotate(html, describe) {
       const text = describe(id);
       if (text === undefined) return id;
       const title = `${id}: ${text}`.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
-      return `<span class="ref" title="${title}">${id}</span>`;
+      return `<span class="ref" data-tip="${title}">${id}</span>`;
     });
   }).join('');
 }
