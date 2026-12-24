@@ -51,7 +51,7 @@ const USAGE = `usage: claude-fact-prep [folder] [--grill] [--fresh | --resume] [
   --model <name>  use this model for the stage, now and in later runs
   --docs          let grilling also update CONTEXT.md and ADRs`;
 
-const MODELS = { 'fact-prep': 'haiku', grilling: 'sonnet' };
+const MODELS = { 'fact-prep': 'sonnet', grilling: 'sonnet' };
 // As it was called, not where a symlink leads: the other skills sit beside that.
 const HERE = path.dirname(require.main === module ? path.resolve(process.argv[1]) : __filename);
 const SCRIPT = path.join(HERE, 'prep.js');

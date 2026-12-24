@@ -4,11 +4,13 @@
 #
 #   bash test/run-real.sh               # everything, about a minute
 #   bash test/run-real.sh killed docs   # only these parts
+#   MODEL=sonnet bash test/run-real.sh  # on another model
 #
-# Each part has its own topic. They run at the same time, on Haiku. The checks look at structure
+# Each part has its own topic. They run at the same time, on Haiku to keep it cheap. The checks look at structure
 # (files, sessions, exit codes), never at how the model words things.
 set -uo pipefail
 unset PREP_COMMIT
+model=${MODEL:-haiku}
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 tmp=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$tmp"' EXIT
@@ -42,7 +44,7 @@ undecided() { # undecided <topic>: a fact that leaves grilling something to ask
 flow() { # fact-prep, an answer, then grilling and its resume
   project flow
   local out s
-  out=$(prep topic); echo "$out"
+  out=$(prep topic --model $model); echo "$out"
   ok "flow: first round succeeds" like '^exit 0' "$out"
   ok "flow: facts and a question" test -s topic/facts.md -a -s topic/questions.md
   ok "flow: read a file outside the working folder" like 'Read .*flow-note\.txt' "$out"
@@ -57,8 +59,8 @@ flow() { # fact-prep, an answer, then grilling and its resume
   script topic --reply > /dev/null 2>&1 < /dev/null
   while read -r q; do script --reply "$PWD/topic" <<< "$q oos" > /dev/null; done < <(script --peek topic | sed -nE 's/^Open: ([^.]*).*/\1/p' | tr ',' '\n' | grep -oE '^ ?Q[0-9]+$' | tr -d ' ')
   undecided topic
-  out=$(prep topic --grill --model haiku); echo "$out"
-  ok "flow: grilling starts" like '^Grilling, haiku, new session' "$out"
+  out=$(prep topic --grill --model $model); echo "$out"
+  ok "flow: grilling starts" like "^Grilling, $model, new session" "$out"
   ok "flow: grilling asks" test -s topic/grilling.md
   s=$(state "$PWD/topic" 's.sessions.grilling.id')
   sed -i.bak -E 's/^(ANSWER G[0-9]+:)$/\1 Not needed for this change: only the number changes, everything else stays as it is./' topic/grilling.md; rm -f topic/*.bak
@@ -72,7 +74,7 @@ drafts() { # accepting every recommendation needs no second round
   project drafts
   echo 'Its question has two options and a recommendation. Nothing else about this change is undecided.' >> topic/context.md
   local out cost
-  out=$(prep topic); echo "$out"; cat topic/questions.md
+  out=$(prep topic --model $model); echo "$out"; cat topic/questions.md
   ok "drafts: the round succeeds" like '^exit 0' "$out"
   ok "drafts: the model drafted the facts" grep -q '^Draft fact: ' topic/questions.md
   ok "drafts: the command says so" like 'without another model round' "$out"
@@ -87,7 +89,7 @@ drafts() { # accepting every recommendation needs no second round
 killed() { # kill -9 in the middle, then the same command again
   project killed
   local out s
-  node "$repo/skills/fact-prep/prep-run.js" topic < /dev/null > first.txt 2>&1 & local pid=$!
+  node "$repo/skills/fact-prep/prep-run.js" topic --model $model < /dev/null > first.txt 2>&1 & local pid=$!
   for _ in $(seq 120); do grep -q '^  ' first.txt && break; sleep 0.5; done
   kill -9 $pid; wait $pid 2> /dev/null
   s=$(state "$PWD/topic" 's.sessions["fact-prep"].id')
@@ -125,7 +127,7 @@ process.exitCode = r.status;
 EOF
   chmod +x bin/claude
   local PATH=$PWD/bin:$PATH
-  local out; out=$(prep topic); echo "$out"
+  local out; out=$(prep topic --model $model); echo "$out"
   ok "refused: one line names it" like 'Refused: .*node limits' "$out"
   ok "refused: settings in the folder don't widen the list" test ! -e ran.txt
   ok "refused: the round still succeeds" like '^exit 0' "$out"
@@ -139,7 +141,7 @@ docs() { # --docs brings in grill-with-docs, and may edit CONTEXT.md
   sed -i.bak 's/^- \[ \]/- [x]/' topic/facts.md; rm -f topic/*.bak
   undecided topic
   local before out; before=$(cat topic/context.md)
-  out=$(prep topic --grill --docs --model haiku); echo "$out"
+  out=$(prep topic --grill --docs --model $model); echo "$out"
   ok "docs: both skills load" eval 'like "Skill .*grilling" "$out" && like "Skill .*domain-modeling" "$out"'
   ok "docs: the round succeeds" like '^exit 0' "$out"
   ok "docs: grilling asks" test -s topic/grilling.md

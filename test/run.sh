@@ -166,7 +166,7 @@ require('child_process').execFileSync(process.execPath, ['$repo/skills/fact-prep
 result(0.02, { permission_denials: [{ tool_name: 'Bash', tool_use_id: '2', tool_input: { command: 'touch x' } }],
   structured_output: { more_questions: true, warnings: [{ kind: 'contradiction', text: 'Q1 and Q2 disagree.' }] } });
 EOF
-check "a first round" 'Fact-prep, haiku, new session
+check "a first round" 'Fact-prep, sonnet, new session
   prep.js status
   Read src/a.ts:10
   Run touch x
@@ -193,7 +193,7 @@ fs.appendFileSync('$tmp/new/facts.md', 'CORRECTION F1: typed meanwhile\n');
 result(0.03, { structured_output: { more_questions: false, warnings: [{ kind: 'unplaced', text: 'Q1 has no recommendation to accept.' }] } });
 EOF
 out=$(prep new)
-has "a second fact-prep round resumes the session" 'Fact-prep, haiku, resumed session' "$out"
+has "a second fact-prep round resumes the session" 'Fact-prep, sonnet, resumed session' "$out"
 check "the same session" "$id" "$(call "at('--resume')")"
 has "cost adds up" '$0.010 this round, $0.030 for the topic' "$out"
 echo 'result(0.04)' > play.js
@@ -301,8 +301,8 @@ def read(fd):
 pty.spawn(sys.argv[2:], read)
 EOF
   out=$(PATH=$path "$py" waits.py 'echo "CORRECTION F1: two" >> wait/facts.md|true' "$node" "$repo/skills/fact-prep/prep-run.js" wait < /dev/null | tr -d '\r')
-  check "waits, sends the answer to the same session, waits again" 'Fact-prep, haiku, new session
-Fact-prep, haiku, resumed session
+  check "waits, sends the answer to the same session, waits again" 'Fact-prep, sonnet, new session
+Fact-prep, sonnet, resumed session
 Nothing new to send.
 Stopped. The same command goes on from here.' "$(grep -E '^(Fact-prep|Nothing new|Stopped)' <<< "$out")"
   check "one session throughout" "$(state wait "s.sessions['fact-prep'].id")" "$(call "at('--resume')")"

@@ -44,7 +44,7 @@ same session.
 | `--model <name>` | Use this model for the stage, now and in later runs. |
 | `--docs` | Let grilling also update `CONTEXT.md` and `docs/adr/`, through `grill-with-docs`. |
 
-Fact-prep runs on Haiku and grilling on Sonnet, each in one session of its own. The folder you run the first command from becomes the topic's working folder: the model
+Fact-prep and grilling both run on Sonnet, each in one session of its own. The folder you run the first command from becomes the topic's working folder: the model
 starts there on every run, and paths in `context.md` are relative to it.
 
 The cost shown is Claude Code's own estimate. A run that is killed reports none; if its session is
