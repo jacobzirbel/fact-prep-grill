@@ -1,7 +1,7 @@
 {
   "name": "fact-prep",
   "displayName": "Fact Prep",
-  "description": "Review fact-prep and grilling files one item at a time.",
+  "description": "Review fact-prep, grilling and verify files one item at a time.",
   "version": "0.1.0",
   "publisher": "local",
   "private": true,
@@ -17,14 +17,15 @@
     "README.md"
   ],
   "activationEvents": [
-    "workspaceContains:**/.prep/*/facts.md",
-    "workspaceContains:**/.prep/*/grilling.md"
+    "workspaceContains:**/facts.md",
+    "workspaceContains:**/grilling.md",
+    "workspaceContains:**/verify.md"
   ],
   "contributes": {
     "commands": [
       {
         "command": "factPrep.review",
-        "title": "Prep: Review ticket"
+        "title": "Prep: Review topic"
       }
     ],
     "configuration": {

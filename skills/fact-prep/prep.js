@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// prep.js: the only write path for fact-prep and grilling.
+// prep.js: the only write path for fact-prep, grilling and verify questions.
 //
-//   node ~/.claude/skills/fact-prep/prep.js <task folder>/.prep/<ticket> <<'EOF'
+//   node ~/.claude/skills/fact-prep/prep.js <topic folder> <<'EOF'
 //   @facts
 //   - F20 Retries live in the client. (Q4)
 //   - F21 Retries are per-user. (replaces F12)
@@ -23,34 +23,40 @@
 //   Bulk retry UI
 //   EOF
 //
+// A topic is any folder; its name is the topic's name. The files are looked for
+// in that folder, and the PM files in the folder directly above it, nowhere else.
 // The model numbers new facts and questions itself, going on from the
 // "Next:" numbers in the status line; the script refuses a batch that skips
-// or repeats a number. A new ticket starts at F1, Q1, G1.
+// or repeats a number. A new topic starts at F1, Q1, G1, V1.
 // Each new fact is written "- F5 <fact>" and gets an unticked box:
 // "- [ ] **F5** ...". Only the user ticks it, once they have read the fact
 // and agree.
 // Questions are written plain: a "Q6 <title>" line, then body lines ("A) ..."
 // for options), then one "-> <recommendation>" line. The script adds the
 // emoji, bold, blank lines, "ANSWER Qn:" line and "---" separators.
-// @grill takes the same shape as @questions, numbered G, for grilling.
+// @grill takes the same shape as @questions, numbered G, for grilling. @verify
+// does too, numbered V, for the verify stage; each V question also has one line
+// naming why the problem was missed, before its "-> " line:
+//   Gap cause: branch never opened | wrong fact | shallow read | code changed since
 // Status line and "To record:" name facts and questions by number only; the
 // model numbered them, so it doesn't need their text back.
 //
 // The user writes in the files:
-//   ANSWER Qn: <text>      after the question, in questions.md (Gn: grilling.md)
+//   ANSWER Qn: <text>      after the question, in questions.md (Gn: grilling.md,
+//                          Vn: verify.md)
 //   CORRECTION Fn: <text>  in facts.md, on a fact that is wrong
 //   COMMENT Fn: <text>     in facts.md, on a ticked fact
 //
 // One call per message. Every section is optional; with no input it only
 // prints status. It checks everything first and writes nothing if any check
 // fails. Then it:
-//   - appends @facts, @questions and @grill to facts.md, questions.md and
-//     grilling.md under one "### Batch N" header
+//   - appends @facts, @questions, @grill and @verify to facts.md, questions.md,
+//     grilling.md and verify.md under one "### Batch N" header
 //   - strikes every fact named by "(replaces Fn)"
 //   - writes each @replies line, "Fn <text>", into facts.md as "REPLY Fn: ..."
 //     for the user: the answer to their comment, without a new fact
 //   - logs each @pm question to pm-questions.md as
-//     "#<ticket> Qn <title> [<recommendation>]", copied from its file
+//     "#<topic> Qn <title> [<recommendation>]", copied from its file
 //   - for an @oos fact number, marks the fact "(out of scope)" and logs its
 //     text; a question number logs its title; any other line is logged as is
 //   - prints what it wrote, the status line, and under "To record:" what the
@@ -61,26 +67,26 @@
 //     or comment naming a fact that isn't in facts.md ("F99 (not in
 //     facts.md) ..."), and one in the wrong shape ("? unparsed: <line>").
 //     A tick may be [x] or [X].
-//   - with PREP_COMMIT=1 set, commits the touched files if the task folder is
-//     in a git repo and has no .prep/no-commit
+//   - with PREP_COMMIT=1 set, commits the touched files if the topic folder is
+//     in a git repo and the folder above it has no no-commit file
 // Status line:
 //   Open:            questions not closed and not waiting on PM
 //   Waiting on PM:   questions logged in pm-questions.md
 //   Unconfirmed:     live facts with neither a tick nor a correction
-//   Next:            the numbers the next new fact, Q and G question take
-// A question is closed once a fact ends in (Qn) or (Gn), or it is logged in
+//   Next:            the numbers the next new fact, Q, G and V question take
+// A question is closed once a fact ends in (Qn), (Gn) or (Vn), or it is logged in
 // out-of-scope.md. A fact is live until it is struck or out of scope.
-// pm-questions.md and out-of-scope.md live in .prep/, shared by the tickets
-// beside them. A pm-questions.md line gets " (answered)" once its question
-// closes. PM-ANSWER lines in .prep/pm-inbox.md are filed as answers (see
+// out-of-scope.md lives in the topic folder. pm-questions.md and pm-inbox.md
+// live in the folder above, shared by the topics in it. A pm-questions.md line gets " (answered)" once its question
+// closes. PM-ANSWER lines in pm-inbox.md are filed as answers (see
 // applyInbox); PM-UNCLEAR lines print once, for the user, and get " (seen)".
 //
-//   prep.js --peek <task folder>/.prep/<ticket>
+//   prep.js --peek <topic folder>
 // prints exactly what a call with no input would, without reading stdin,
 // marking comments seen, or writing anything. The editor extension uses it; a
 // model never should, since a comment it peeks at would print again.
 //
-//   prep.js --reply <task folder>/.prep/<ticket>
+//   prep.js --reply <topic folder>
 // takes the user's chat reply on stdin, writes it into the files as if they had
 // typed it there, then goes on as a call with no input.
 //
@@ -101,6 +107,12 @@ const ACCEPT = /^(yes|y|ok|okay|sure|agreed?|sounds good)[.!]?$/i;
 const PM_ANSWER = /^(pm|pm question)[.!]?$/i;
 const OOS_ANSWER = /^(oos|out of scope)[.!]?$/i;
 
+/** Why an earlier stage missed what a V question raises. */
+const GAP_CAUSES = ['branch never opened', 'wrong fact', 'shallow read', 'code changed since'];
+
+/** The question kinds, in the order they are listed. */
+const KINDS = ['Q', 'G', 'V'];
+
 const FORMAT = `Answer in chat, one item per line:
   F5 ok               tick F5; also F1-F9 ok, or F1, F4 ok
   F5 ok, <note>       tick F5 and comment on it
@@ -110,7 +122,7 @@ const FORMAT = `Answer in chat, one item per line:
   Q3 <answer>         answer Q3; Q3 yes takes the recommendation
   Q3 pm               Q3 goes to the PM
   Q3 oos              Q3 is out of scope
-G questions work like Q. Lines that don't start with a number go to the model as they are.
+G and V questions work like Q. Lines that don't start with a number go to the model as they are.
 `;
 
 // ── Small helpers ────────────────────────────────────────────────────────────
@@ -181,27 +193,33 @@ function commitFiles() {
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 // ── Lock ─────────────────────────────────────────────────────────────────────
-// One writer at a time per .prep folder: this script and the editor extension
-// both take .prep/.lock before they read a file they will change. A lock older
-// than 30 seconds belongs to a writer that died, and is taken over.
+// One writer at a time per folder: this script and the editor extension both
+// take <topic folder>/.lock before they read a file they will change. The PM
+// files are shared, so a second lock, in the folder above, is taken only when
+// they are about to change; always after the topic's own. A lock older than 30
+// seconds belongs to a writer that died, and is taken over.
 
 const LOCK_STALE_MS = 30000;
 
-function lock(prepDir) {
-  const file = path.join(prepDir, '.lock');
+function lock(dir) {
+  const file = path.join(dir, '.lock');
   const wait = Number(process.env.PREP_LOCK_WAIT_MS || 10000);
-  fs.mkdirSync(prepDir, { recursive: true });
+  const made = fs.mkdirSync(dir, { recursive: true });
   for (const start = Date.now(); ;) {
     try {
       fs.writeFileSync(file, `${process.pid}\n`, { flag: 'wx' });
-      return () => { try { fs.unlinkSync(file); } catch { /* gone already */ } };
+      return () => {
+        try { fs.unlinkSync(file); } catch { /* gone already */ }
+        // A refused first call leaves no empty folder behind.
+        if (made) { try { fs.rmdirSync(dir); } catch { /* it holds files now */ } }
+      };
     } catch (e) {
       if (e.code !== 'EEXIST') throw e;
     }
     let age = 0;
     try { age = Date.now() - fs.statSync(file).mtimeMs; } catch { continue; }
     if (age > LOCK_STALE_MS) { try { fs.unlinkSync(file); } catch { /* someone else took it */ } continue; }
-    if (Date.now() - start > wait) die(`another write to ${prepDir} is still running (${file}); try again`);
+    if (Date.now() - start > wait) die(`another write to ${dir} is still running (${file}); try again`);
     sleep(50);
   }
 }
@@ -243,7 +261,7 @@ const numeric = (a, b) => a - b;
 
 // ── Arguments ────────────────────────────────────────────────────────────────
 
-const USAGE = 'usage: prep.js [--peek | --reply] <task folder>/.prep/<ticket> < input, or prep.js --format';
+const USAGE = 'usage: prep.js [--peek | --reply] <topic folder> < input, or prep.js --format';
 
 const releases = []; // run on exit, error or not
 
@@ -253,24 +271,22 @@ function main(argv) {
   if (mode !== 'batch') argv = argv.slice(1);
   const peek = mode === 'peek';
   if (argv.length !== 1 || argv[0].startsWith('--')) die(USAGE);
-  const arg = argv[0];
-  const given = arg.endsWith('/') ? arg.slice(0, -1) : arg;
-  const ticket = path.basename(given);
-  const prepDir = path.dirname(given);
-  if (path.basename(prepDir) !== '.prep') die(`path must end in .prep/<ticket>, got ${arg}`);
-  let root = path.dirname(prepDir);
-  try { if (!fs.statSync(root).isDirectory()) throw 0; } catch { die(`task folder ${root} does not exist`); }
-  root = path.resolve(root);
-  const ticketDir = path.join(root, '.prep', ticket);
+  const topicDir = path.resolve(argv[0]);
+  const topic = path.basename(topicDir);
+  const above = path.dirname(topicDir);
+  if (!topic) die(`${argv[0]} can't be a topic folder`);
+  // The folder above may be new too, but not the one above that: a mistyped
+  // path is refused instead of created.
+  const isDir = (d) => { try { return fs.statSync(d).isDirectory(); } catch { return false; } };
+  if (!isDir(above) && !isDir(path.dirname(above))) die(`folder ${above} does not exist`);
 
-  const factsFile = path.join(ticketDir, 'facts.md');
-  const questionsFile = path.join(ticketDir, 'questions.md');
-  const grillFile = path.join(ticketDir, 'grilling.md');
-  const pmFile = path.join(root, '.prep', 'pm-questions.md');
-  const oosFile = path.join(root, '.prep', 'out-of-scope.md');
-  const inboxFile = path.join(root, '.prep', 'pm-inbox.md');
-  const qfile = (p) => (p === 'Q' ? questionsFile : grillFile);
-  const anyTicketFile = () => isFile(factsFile) || isFile(questionsFile) || isFile(grillFile);
+  const factsFile = path.join(topicDir, 'facts.md');
+  const oosFile = path.join(topicDir, 'out-of-scope.md');
+  const pmFile = path.join(above, 'pm-questions.md');
+  const inboxFile = path.join(above, 'pm-inbox.md');
+  const QFILES = { Q: 'questions.md', G: 'grilling.md', V: 'verify.md' };
+  const qfile = (p) => path.join(topicDir, QFILES[p]);
+  const anyTopicFile = () => isFile(factsFile) || KINDS.some((p) => isFile(qfile(p)));
 
   const touched = new Set();
   const marked = []; // what a call that only marks lines did, for its commit message
@@ -278,17 +294,24 @@ function main(argv) {
   const print = (s) => out.push(s + '\n');
 
   // ── Read the sections ──────────────────────────────────────────────────────
-  const sec = { facts: '', questions: '', grill: '', replies: '', pm: '', oos: '' };
+  const sec = { facts: '', questions: '', grill: '', verify: '', replies: '', pm: '', oos: '' };
   let input = '';
   if (!peek) {
-    releases.push(lock(path.join(root, '.prep')));
     try { input = fs.readFileSync(0, 'utf8').replace(/\r/g, ''); } catch (e) { if (e.code !== 'EOF' && e.code !== 'EAGAIN') throw e; }
+    releases.push(lock(topicDir));
   }
+  /** Locks the PM files, once. Read them again after this, not before. */
+  let pmLocked = peek;
+  const lockPm = () => {
+    if (pmLocked) return;
+    pmLocked = true;
+    releases.push(lock(above));
+  };
   if (mode === 'batch') {
     let section = '';
     for (const line of linesOf(input)) {
-      if (/^@(facts|questions|grill|replies|pm|oos)$/.test(line)) { section = line.slice(1); continue; }
-      if (/^@\S*$/.test(line)) die(`unknown section ${line}; use @facts, @questions, @grill, @replies, @pm, @oos`);
+      if (/^@(facts|questions|grill|verify|replies|pm|oos)$/.test(line)) { section = line.slice(1); continue; }
+      if (/^@\S*$/.test(line)) die(`unknown section ${line}; use @facts, @questions, @grill, @verify, @replies, @pm, @oos`);
       if (!section) {
         if (blank(line)) continue;
         die(`text before the first @section: ${line}`);
@@ -299,8 +322,9 @@ function main(argv) {
   // Leading empty lines and trailing newlines go; whitespace-only lines stay.
   const trim = (s) => s.replace(/^\n+/, '').replace(/\n+$/, '');
   let facts = trim(sec.facts);
-  let questions = trim(sec.questions);
-  let grill = trim(sec.grill);
+  /** This batch's questions of each kind, as text. */
+  const asked = { Q: trim(sec.questions), G: trim(sec.grill), V: trim(sec.verify) };
+  const anyAsked = () => KINDS.some((p) => asked[p]);
   const pm = sec.pm;
   const oos = sec.oos;
 
@@ -318,10 +342,10 @@ function main(argv) {
   };
   /** The question's title and recommendation, from its file or this batch, or null. */
   const questionInfo = (p, n) => {
-    const lines = [...fileLines(qfile(p)), ...(p === 'G' ? grill : questions).split('\n')];
+    const lines = [...fileLines(qfile(p)), ...asked[p].split('\n')];
     const i = lines.findIndex((l) => l.startsWith(`❓ **${p}${n}** - **`));
     if (i < 0) return null;
-    const title = (/^❓ \*\*[QG][0-9]+\*\* - \*\*(.*?)\*\*:/.exec(lines[i]) || [])[1] || '';
+    const title = (/^❓ \*\*[QGV][0-9]+\*\* - \*\*(.*?)\*\*:/.exec(lines[i]) || [])[1] || '';
     let rec = '';
     for (let j = i + 1; j < lines.length; j++) {
       const l = lines[j];
@@ -333,12 +357,11 @@ function main(argv) {
   /** In its file, or in this batch. */
   const exists = (p, n) => {
     const re = new RegExp(`^❓ \\*\\*${p}${n}\\*\\*`);
-    const batch = p === 'G' ? grill : questions;
-    return questionLine(p, n) !== '' || batch.split('\n').some((l) => re.test(l));
+    return questionLine(p, n) !== '' || asked[p].split('\n').some((l) => re.test(l));
   };
-  /** Is "#<ticket> <p><n>" logged in the shared file? */
+  /** Is "#<topic> <p><n>" logged in the file? */
   const logged = (file, p, n) => {
-    const re = new RegExp(`^#${escapeRe(ticket)} ${p}${n}( |$)`);
+    const re = new RegExp(`^#${escapeRe(topic)} ${p}${n}( |$)`);
     return fileLines(file).some((l) => re.test(l));
   };
   /** Answered by a fact, or out of scope. */
@@ -398,16 +421,17 @@ function main(argv) {
     return { unconfirmed, record, comments, all: new Set(order), live, corrections };
   }
 
-  const nextIds = () => `Next: F${highest(/\*\*F[0-9]+\*\*/g, factsFile) + 1}, `
-    + `Q${highest(/^❓ \*\*Q[0-9]+\*\*/g, questionsFile) + 1}, `
-    + `G${highest(/^❓ \*\*G[0-9]+\*\*/g, grillFile) + 1}.`;
+  /** The highest number a question file uses, 0 if none. */
+  const highestQ = (p) => highest(new RegExp(`^❓ \\*\\*${p}[0-9]+\\*\\*`, 'g'), qfile(p));
+  const nextIds = () => `Next: ${[`F${highest(/\*\*F[0-9]+\*\*/g, factsFile) + 1}`,
+    ...KINDS.map((p) => `${p}${highestQ(p) + 1}`)].join(', ')}.`;
 
-  /** Open questions, those waiting on PM, and unconfirmed facts; '' with no ticket files. */
+  /** Open questions, those waiting on PM, and unconfirmed facts; '' with no topic files. */
   function statusLine() {
-    if (!anyTicketFile()) return '';
+    if (!anyTopicFile()) return '';
     const openParts = [];
     const pmParts = [];
-    for (const p of ['Q', 'G']) {
+    for (const p of KINDS) {
       const f = qfile(p);
       if (!isFile(f)) continue;
       const re = new RegExp(`^❓ \\*\\*${p}([0-9]+)\\*\\*`);
@@ -452,7 +476,7 @@ function main(argv) {
     for (const l of fileLines(qfile(p))) {
       if (l.startsWith('❓ ')) {
         flush(); inAns = false;
-        heading = (/^❓ \*\*([QG][0-9]+)\*\*/.exec(l) || [])[1] || '';
+        heading = (/^❓ \*\*([QGV][0-9]+)\*\*/.exec(l) || [])[1] || '';
         continue;
       }
       if (l === `➡️ ${NO_REC}` && heading) { noRec.add(heading); continue; }
@@ -500,7 +524,7 @@ function main(argv) {
     const prefix = new RegExp(`^- \\[[ xX]\\] \\*\\*F${n}\\*\\* `);
     const text = factLine(n).split('\n').map((l) => l.replace(prefix, '')).join('\n').replace(/\n+$/, '');
     rewrite(factsFile, (l) => (prefix.test(l) ? `${l} (out of scope)` : l));
-    append(oosFile, `#${ticket} F${n} ${text}\n`);
+    append(oosFile, `#${topic} F${n} ${text}\n`);
     touched.add(factsFile);
     touched.add(oosFile);
   }
@@ -508,24 +532,24 @@ function main(argv) {
   /** Logs a question's title in out-of-scope.md, which closes it. */
   function questionOutOfScope(p, n) {
     const title = questionLine(p, n).split('\n')
-      .map((l) => l.replace(/^❓ \*\*[QG][0-9]+\*\* - /, '').replace(/^\*\*([^*]+)\*\*[\s\S]*/, '$1'))
+      .map((l) => l.replace(/^❓ \*\*[QGV][0-9]+\*\* - /, '').replace(/^\*\*([^*]+)\*\*[\s\S]*/, '$1'))
       .join('\n').replace(/\n+$/, '');
-    append(oosFile, `#${ticket} ${p}${n} ${title}\n`);
+    append(oosFile, `#${topic} ${p}${n} ${title}\n`);
     touched.add(oosFile);
   }
 
   /**
-   * This ticket's lines of one kind in .prep/pm-inbox.md without the mark yet:
-   *   <kind> <ticket>/Q3 (<who>, <where>, <date>): "<text>"
+   * This topic's lines of one kind in pm-inbox.md without the mark yet:
+   *   <kind> <topic>/Q3 (<who>, <where>, <date>): "<text>"
    * as { i, raw, p, n, meta, text }, i being the line's index. A line in any
    * other shape has only i and raw.
    */
   function inboxLines(kind, mark) {
-    const prefix = `${kind} ${ticket}/`;
+    const prefix = `${kind} ${topic}/`;
     const out = [];
     fileLines(inboxFile).forEach((raw, i) => {
       if (!raw.startsWith(prefix) || raw.endsWith(` ${mark}`)) return;
-      const m = /^([QG])([0-9]+) \((.*?)\):(.*)$/.exec(raw.slice(prefix.length));
+      const m = /^([QGV])([0-9]+) \((.*?)\):(.*)$/.exec(raw.slice(prefix.length));
       const text = m ? m[4].trim().replace(/^"(.*)"$/, '$1').trim() : '';
       out.push(text ? { i, raw, p: m[1], n: m[2], meta: m[3], text } : { i, raw });
     });
@@ -541,7 +565,7 @@ function main(argv) {
   }
 
   /**
-   * Files the PM's answers from .prep/pm-inbox.md, which another session
+   * Files the PM's answers from pm-inbox.md, which another session
    * appends to and never edits. A PM-ANSWER line fills its question's ANSWER
    * line, if the question is waiting on PM and its answer is empty or "pm",
    * and gets " (used)" added. One that can't be filed stays, and is named on
@@ -550,6 +574,7 @@ function main(argv) {
   function applyInbox() {
     const done = [];
     const used = [];
+    if (inboxLines('PM-ANSWER', '(used)').length) lockPm();
     for (const item of inboxLines('PM-ANSWER', '(used)')) {
       const { p, n, meta, text } = item;
       if (!p) { done.push(`PM answer not filed, wrong shape: ${item.raw}.`); continue; }
@@ -572,24 +597,26 @@ function main(argv) {
 
   /** Prints the PM-UNCLEAR lines, for the user, and marks them seen. */
   function unclearReplies() {
+    if (!inboxLines('PM-UNCLEAR', '(seen)').length) return;
+    lockPm();
     const unclear = inboxLines('PM-UNCLEAR', '(seen)');
-    if (!unclear.length) return;
     const lines = unclear.map((x) => (x.p ? `${x.p}${x.n} ${x.text} (PM: ${x.meta})` : x.raw));
     print(`PM reply unclear, for the user (ask the PM again, or answer it yourself):\n${lines.join('\n')}`);
     markInbox(unclear, '(seen)');
     marked.push('Unclear PM replies seen.');
   }
 
-  /** Adds " (answered)" to this ticket's lines in pm-questions.md once their question closes. */
+  /** Adds " (answered)" to this topic's lines in pm-questions.md once their question closes. */
   function markPmAnswered() {
     if (!isFile(pmFile)) return;
-    const re = new RegExp(`^#${escapeRe(ticket)} ([QG])([0-9]+)( |$)`);
-    const before = read(pmFile);
-    rewrite(pmFile, (l) => {
+    const re = new RegExp(`^#${escapeRe(topic)} ([QGV])([0-9]+)( |$)`);
+    const due = (l) => {
       const m = re.exec(l);
-      return m && !l.endsWith(' (answered)') && closed(m[1], m[2]) ? `${l} (answered)` : l;
-    });
-    if (read(pmFile) === before) return;
+      return !!m && !l.endsWith(' (answered)') && closed(m[1], m[2]);
+    };
+    if (!fileLines(pmFile).some(due)) return;
+    lockPm();
+    rewrite(pmFile, (l) => (due(l) ? `${l} (answered)` : l));
     touched.add(pmFile);
     marked.push('PM questions marked answered.');
   }
@@ -601,7 +628,7 @@ function main(argv) {
    */
   function applyKeywords() {
     const done = [];
-    for (const p of ['Q', 'G']) {
+    for (const p of KINDS) {
       for (const b of answers(p)) {
         if (closed(p, b.n)) continue;
         if (OOS_ANSWER.test(b.text)) {
@@ -609,7 +636,8 @@ function main(argv) {
           done.push(`${b.id} out of scope.`);
         } else if (PM_ANSWER.test(b.text) && !logged(pmFile, p, b.n)) {
           const info = questionInfo(p, b.n);
-          append(pmFile, `#${ticket} ${b.id} ${info.title} [${info.rec}]\n`);
+          lockPm();
+          append(pmFile, `#${topic} ${b.id} ${info.title} [${info.rec}]\n`);
           touched.add(pmFile);
           done.push(`${b.id} waiting on PM.`);
         }
@@ -628,7 +656,7 @@ function main(argv) {
     const scan = scanFacts();
     // Facts first: a correction can change what an answer rests on.
     const lines = [...scan.record];
-    for (const p of ['Q', 'G']) {
+    for (const p of KINDS) {
       if (!isFile(qfile(p))) continue;
       for (const b of answers(p)) {
         if (closed(p, b.n)) continue;
@@ -656,20 +684,20 @@ function main(argv) {
 
   /**
    * With PREP_COMMIT=1, commits the files this call wrote, and only those, if
-   * the task folder is in a git repo. A .prep/no-commit file turns it off for
-   * one task folder. Every message starts "prep: ", so these commits are easy
+   * the topic folder is in a git repo. A no-commit file in the folder above
+   * turns it off for the topics in it. Every message starts "prep: ", so these commits are easy
    * to spot, squash or drop.
    */
   function commit(message) {
     if (touched.size === 0) return;
     if (process.env.PREP_COMMIT !== '1') return;
-    if (isFile(path.join(root, '.prep', 'no-commit'))) return;
-    const inside = cp.spawnSync('git', ['-C', root, 'rev-parse', '--is-inside-work-tree'], { stdio: 'ignore' });
+    if (isFile(path.join(above, 'no-commit'))) return;
+    const inside = cp.spawnSync('git', ['-C', topicDir, 'rev-parse', '--is-inside-work-tree'], { stdio: 'ignore' });
     if (inside.error || inside.status !== 0) return;
     const files = [...touched].sort();
     // autocrlf off: the files stay LF in the repo, and Git for Windows stops
     // warning about line endings on every call.
-    const git = (...args) => cp.spawnSync('git', ['-C', root, '-c', 'core.autocrlf=false', ...args],
+    const git = (...args) => cp.spawnSync('git', ['-C', topicDir, '-c', 'core.autocrlf=false', ...args],
       { stdio: ['ignore', 'inherit', 'inherit'] });
     const add = git('add', '--', ...files);
     const ok = !add.error && add.status === 0
@@ -685,7 +713,7 @@ function main(argv) {
   // there; then the call goes on as a status call, so "To record:" lists it.
   let replyNote = '';
   if (mode === 'reply') {
-    if (!anyTicketFile()) die(`nothing for ${ticket} yet; a reply needs facts or questions to answer`);
+    if (!anyTopicFile()) die(`nothing for ${topic} yet; a reply needs facts or questions to answer`);
     replyNote = applyReply(input);
   }
   const keywordNote = [applyInbox(), applyKeywords()].filter(Boolean).join(' ');
@@ -698,8 +726,8 @@ function main(argv) {
     pending();
     return finish();
   }
-  if (!facts && !questions && !grill && blank(sec.replies) && blank(pm) && blank(oos)) {
-    if (!anyTicketFile()) die(`nothing for ${ticket} yet, and nothing to write. A new ticket starts at F1, Q1, G1`);
+  if (!facts && !anyAsked() && blank(sec.replies) && blank(pm) && blank(oos)) {
+    if (!anyTopicFile()) die(`nothing for ${topic} yet, and nothing to write. A new topic starts at F1, Q1, G1, V1`);
     const did = [replyNote.split('\n')[0], keywordNote].filter(Boolean).join(' ');
     if (did) print(did);
     const s = statusLine();
@@ -707,7 +735,7 @@ function main(argv) {
     pending();
     if (replyNote.includes('\n')) print(replyNote.slice(replyNote.indexOf('\n') + 1));
     finish();
-    return commit(`#${ticket} ${did || marked.join(' ')}`);
+    return commit(`#${topic} ${did || marked.join(' ')}`);
   }
 
   /**
@@ -724,26 +752,26 @@ function main(argv) {
     const other = [];
     const filled = new Set();
     // An answer of "pm" may be replaced: that is the PM's answer arriving.
-    for (const p of ['Q', 'G']) for (const b of answers(p)) if (!PM_ANSWER.test(b.text)) filled.add(b.id);
+    for (const p of KINDS) for (const b of answers(p)) if (!PM_ANSWER.test(b.text)) filled.add(b.id);
     for (const raw of linesOf(text)) {
       const line = raw.trim();
       if (line === '') continue;
-      if (!/^[FQG][0-9]/.test(line)) { other.push(raw); continue; }
-      const head = /^([FQG])[0-9]+(?:\s*[-–,]\s*[FQG]?[0-9]+)*/.exec(line);
+      if (!/^[FQGV][0-9]/.test(line)) { other.push(raw); continue; }
+      const head = /^([FQGV])[0-9]+(?:\s*[-–,]\s*[FQGV]?[0-9]+)*/.exec(line);
       let rest = line.slice(head[0].length);
       if (rest !== '' && !/^[\s:]/.test(rest)) { errors.push(`can't tell where the numbers end: ${line}`); continue; }
       rest = rest.replace(/^\s*:?\s*/, '');
       const p = head[1];
       const ids = [];
       let bad = false;
-      for (const t of head[0].matchAll(/([-–,])?\s*([FQG])?([0-9]+)/g)) {
+      for (const t of head[0].matchAll(/([-–,])?\s*([FQGV])?([0-9]+)/g)) {
         if (t[2] && t[2] !== p) bad = true;
         const n = Number(t[3]);
         if (/[-–]/.test(t[1] || '') && ids.length) {
           for (let k = ids[ids.length - 1] + 1; k <= n; k++) ids.push(k);
         } else ids.push(n);
       }
-      if (bad) { errors.push(`one line names one kind, F, Q or G: ${line}`); continue; }
+      if (bad) { errors.push(`one line names one kind, F, Q, G or V: ${line}`); continue; }
       if (p === 'F') {
         const m = /^(ok|okay|yes|y|agreed?|confirmed?|✓|wrong|no|fix|correction|note|comment|oos|out of scope)\b[\s,:.]*([\s\S]*)$/i.exec(rest);
         if (!m) { errors.push(`start a fact line with ok, wrong, note or oos: ${line}`); continue; }
@@ -801,13 +829,13 @@ function main(argv) {
   }
 
   // ── Check ──────────────────────────────────────────────────────────────────
-  if ((facts + questions + grill).split('\n').some((l) => /^### Batch/.test(l))) {
+  if (`${facts}\n${KINDS.map((p) => asked[p]).join('\n')}`.split('\n').some((l) => /^### Batch/.test(l))) {
     die("leave out '### Batch' headers; prep.js writes them");
   }
   const newFacts = [];
   const replaces = [];
-  const newQ = [];
-  const newG = [];
+  /** @type {Record<string, number[]>} */
+  const newQs = { Q: [], G: [], V: [] };
   const oosFacts = [];
   const oosQs = [];
 
@@ -826,8 +854,8 @@ function main(argv) {
     }
     facts = boxed.join('\n');
   }
-  if (questions) questions = render('Q', 'questions', highest(/^❓ \*\*Q[0-9]+\*\*/g, questionsFile) + 1, questions);
-  if (grill) grill = render('G', 'grill', highest(/^❓ \*\*G[0-9]+\*\*/g, grillFile) + 1, grill);
+  const SECTIONS = { Q: 'questions', G: 'grill', V: 'verify' };
+  for (const p of KINDS) if (asked[p]) asked[p] = render(p, SECTIONS[p], highestQ(p) + 1, asked[p]);
 
   const seenFacts = new Set();
   for (const l of fileLines(factsFile)) {
@@ -846,7 +874,7 @@ function main(argv) {
       newFacts.push(n);
       next = n + 1;
       const text = line.slice(line.indexOf('** ') + 3);
-      const cite = /\(([QG])([0-9]+)\)/.exec(text);
+      const cite = /\(([QGV])([0-9]+)\)/.exec(text);
       if (cite && !exists(cite[1], cite[2])) {
         die(`F${n} answers ${cite[1]}${cite[2]}, which is not in ${path.basename(qfile(cite[1]))}`);
       }
@@ -866,7 +894,7 @@ function main(argv) {
   }
 
   const checkNew = (p, secName, input, ids) => {
-    let next = highest(new RegExp(`^❓ \\*\\*${p}[0-9]+\\*\\*`, 'g'), qfile(p)) + 1;
+    let next = highestQ(p) + 1;
     const lines = input.split('\n');
     for (const line of lines) {
       const m = /^❓ \*\*([A-Z])([0-9]+)\*\*/.exec(line);
@@ -880,14 +908,13 @@ function main(argv) {
     }
     if (ids.length === 0) die(`@${secName} holds no '❓ **${p}<n>**' question`);
   };
-  if (questions) checkNew('Q', 'questions', questions, newQ);
-  if (grill) checkNew('G', 'grill', grill, newG);
+  for (const p of KINDS) if (asked[p]) checkNew(p, SECTIONS[p], asked[p], newQs[p]);
 
   // @pm takes numbers alone; the title and recommendation come from the file.
   const pmLines = [];
   for (const line of pm.split('\n')) {
     if (blank(line)) continue;
-    const m = /^([QG])([0-9]+)$/.exec(line.trim());
+    const m = /^([QGV])([0-9]+)$/.exec(line.trim());
     if (!m) die(`an @pm line is a question's number alone, like Q3; prep.js copies its title and recommendation, got: ${line}`);
     const [, p, q] = m;
     const info = questionInfo(p, q);
@@ -898,10 +925,10 @@ function main(argv) {
   }
 
   for (const line of oos.split('\n')) {
-    if (/^[ \t\n\v\f\r]*[FQG][0-9]+/.test(line) && !/^[FQG][0-9]+$/.test(line)) {
+    if (/^[ \t\n\v\f\r]*[FQGV][0-9]+/.test(line) && !/^[FQGV][0-9]+$/.test(line)) {
       die(`an @oos fact or question is its number alone, like F15 or Q5, got: ${line}`);
     }
-    let m = /^([QG])([0-9]+)$/.exec(line);
+    let m = /^([QGV])([0-9]+)$/.exec(line);
     if (m) {
       const [, p, q] = m;
       if (questionLine(p, q) === '') die(`@oos names ${p}${q}, which is not in ${path.basename(qfile(p))}`);
@@ -941,11 +968,10 @@ function main(argv) {
     append(file, `### Batch ${batch}\n\n${content}\n`);
     touched.add(file);
   };
-  if (facts || questions || grill) {
-    batch = highest(/^### Batch [0-9]+$/g, factsFile, questionsFile, grillFile) + 1;
+  if (facts || anyAsked()) {
+    batch = highest(/^### Batch [0-9]+$/g, factsFile, ...KINDS.map(qfile)) + 1;
     if (facts) appendBatch(factsFile, facts);
-    if (questions) appendBatch(questionsFile, questions);
-    if (grill) appendBatch(grillFile, grill);
+    for (const p of KINDS) if (asked[p]) appendBatch(qfile(p), asked[p]);
   }
 
   for (const [old, n] of replaces) {
@@ -958,8 +984,9 @@ function main(argv) {
     touched.add(factsFile);
   }
 
+  if (pmLines.length) lockPm();
   for (const { text } of pmLines) {
-    append(pmFile, `#${ticket} ${text}\n`);
+    append(pmFile, `#${topic} ${text}\n`);
     touched.add(pmFile);
   }
 
@@ -968,10 +995,10 @@ function main(argv) {
     let m;
     if ((m = /^F([0-9]+)$/.exec(line))) {
       factOutOfScope(m[1]);
-    } else if ((m = /^([QG])([0-9]+)$/.exec(line))) {
+    } else if ((m = /^([QGV])([0-9]+)$/.exec(line))) {
       questionOutOfScope(m[1], m[2]);
     } else {
-      append(oosFile, `#${ticket} ${line}\n`);
+      append(oosFile, `#${topic} ${line}\n`);
       oosText = true;
     }
     touched.add(oosFile);
@@ -979,7 +1006,7 @@ function main(argv) {
   if (replaces.length) touched.add(factsFile);
 
   // ── Report and commit ──────────────────────────────────────────────────────
-  const parts = [span('F', newFacts), span('Q', newQ), span('G', newG)].filter(Boolean);
+  const parts = [span('F', newFacts), ...KINDS.map((p) => span(p, newQs[p]))].filter(Boolean);
   let summary = '';
   if (batch) summary = `Batch ${batch}: ${parts.join(', ')} appended.`;
   for (const [old] of replaces) summary += ` Struck F${old}.`;
@@ -995,7 +1022,7 @@ function main(argv) {
   print(summary);
   pending();
   finish();
-  commit(`#${ticket} ${written}`);
+  commit(`#${topic} ${written}`);
 }
 
 /** Plain questions -> numbered markdown, starting at <p><num>. */
@@ -1006,11 +1033,13 @@ function render(p, secName, num, input) {
   let title = '';
   let body = [];
   let rec = '';
+  let cause = '';
   let inRec = false;
   const optRe = /^[A-Z]\) /;
   const flush = () => {
     if (id === '') return;
     if (rec === '') die(`${id} has no '-> <recommendation>' line`);
+    if (p === 'V' && !cause) die(`${id} has no 'Gap cause: <cause>' line before its '->' line; use one of: ${GAP_CAUSES.join(', ')}`);
     if (count++) out.push('\n---\n\n');
     let s = `❓ **${id}** - **${title}**:`;
     let i = 0;
@@ -1025,6 +1054,7 @@ function render(p, secName, num, input) {
       out.push(line + '\n');
       prevOpt = opt;
     }
+    if (cause) out.push(`\nGap cause: ${cause}\n`);
     out.push(`\n➡️ ${rec}\n\nANSWER ${id}:\n`);
     id = '';
   };
@@ -1042,17 +1072,26 @@ function render(p, secName, num, input) {
       title = line.slice(id.length + 1);
       body = [];
       rec = '';
+      cause = '';
       inRec = false;
       continue;
     }
     if (line.startsWith(`${p} `)) die(`number each question; the next is ${p}${num}: ${line}`);
-    if (/^[QG][0-9]* /.test(line)) die(`@${secName} takes ${p} questions, got: ${line}`);
+    if (/^[QGV][0-9]* /.test(line)) die(`@${secName} takes ${p} questions, got: ${line}`);
     if (id === '') die(`text before the first question in @${secName}: ${line}`);
     if (line.startsWith('->')) {
       if (rec !== '') die(`${id} has more than one -> line`);
       rec = line.replace(/^->[ \t]*/, '');
       if (/^none\.?$/i.test(rec)) rec = NO_REC;
       inRec = true;
+      continue;
+    }
+    const why = p === 'V' ? /^Gap cause:\s*(.*?)\.?\s*$/i.exec(line) : null;
+    if (why) {
+      if (inRec) die(`${id}: put the 'Gap cause:' line before the '->' line`);
+      if (cause) die(`${id} has more than one 'Gap cause:' line`);
+      cause = why[1].toLowerCase();
+      if (!GAP_CAUSES.includes(cause)) die(`${id} has an unknown gap cause '${why[1]}'; use one of: ${GAP_CAUSES.join(', ')}`);
       continue;
     }
     if (inRec) { rec += `\n\n${line}`; continue; }

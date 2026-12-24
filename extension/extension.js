@@ -1,21 +1,21 @@
 // @ts-check
-// Prep: Review ticket. One panel, one item on screen at a time: a Facts tab
+// Prep: Review topic. One panel, one item on screen at a time: a Facts tab
 // and a Questions tab, each walking the latest batch plus anything still
-// pending. The status bar shows the ticket's status line from `prep.js --peek`.
+// pending. The status bar shows the topic's status line from `prep.js --peek`.
 const vscode = require('vscode');
 const path = require('path');
 const crypto = require('crypto');
 const prep = require('./prep');
 const { basesFor, linkify, annotate } = require('./links');
 
-/** @typedef {import('./prep').Ticket} Ticket */
+/** @typedef {import('./prep').Topic} Topic */
 
 /** @type {vscode.WebviewPanel | undefined} */
 let panel;
 /** @type {string | undefined} */
-let dir;                      // the ticket folder the panel shows
-/** @type {Ticket | undefined} */
-let ticket;
+let dir;                      // the topic folder the panel shows
+/** @type {Topic | undefined} */
+let topic;
 let tab = 'facts';            // 'facts' | 'questions'
 /** @type {{ facts: string | null, questions: string | null }} */
 const pos = { facts: null, questions: null }; // the item on screen, by id
@@ -24,7 +24,7 @@ let nonce = '';               // per panel, for the page's script
 /** @type {Record<string, string> | null} */
 let shown = null;             // the regions the page shows, once it is loaded
 /** @type {string | null} */
-let lastSeen = null;          // the last ticket a tab or editor showed
+let lastSeen = null;          // the last topic a tab or editor showed
 /** @type {vscode.StatusBarItem} */
 let bar;
 
@@ -38,7 +38,7 @@ function activate(context) {
 
   // prep.js appends and commits while the panel is open; follow it.
   let timer;
-  const watcher = vscode.workspace.createFileSystemWatcher('**/.prep/**');
+  const watcher = vscode.workspace.createFileSystemWatcher('**/{facts,questions,grilling,verify,out-of-scope,pm-questions,pm-inbox}.md');
   const changed = () => { clearTimeout(timer); timer = setTimeout(refresh, 250); };
   watcher.onDidChange(changed);
   watcher.onDidCreate(changed);
@@ -50,11 +50,11 @@ function activate(context) {
 }
 
 /**
- * The ticket of the file in view. activeTextEditor alone misses it when the
+ * The topic of the file in view. activeTextEditor alone misses it when the
  * Prep panel has focus, or when the file is open in a preview or custom
  * editor, so the active tab comes first and visible editors last.
  */
-function ticketInView() {
+function topicInView() {
   /** @type {any} */
   const input = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
   const uris = [];
@@ -63,18 +63,18 @@ function ticketInView() {
   if (vscode.window.activeTextEditor) uris.push(vscode.window.activeTextEditor.document.uri);
   for (const e of vscode.window.visibleTextEditors) uris.push(e.document.uri);
   for (const u of uris) {
-    const d = u.scheme === 'file' ? prep.ticketOf(u.fsPath) : null;
+    const d = u.scheme === 'file' ? prep.topicOf(u.fsPath) : null;
     if (d) return (lastSeen = d);
   }
   // A preview opened with "Open Preview" doesn't say which file it shows;
-  // it's almost always the ticket file you were just on.
+  // it's almost always the topic file you were just on.
   if (String(input?.viewType || '').includes('markdown.preview')) return lastSeen;
   return null;
 }
 
-/** The ticket the status bar follows: the panel's, else the one in view. */
+/** The topic the status bar follows: the panel's, else the one in view. */
 function current() {
-  return panel && dir ? dir : ticketInView();
+  return panel && dir ? dir : topicInView();
 }
 
 async function refresh() {
@@ -83,10 +83,10 @@ async function refresh() {
   const gen = ++generation;
   const t = await prep.load(d);
   if (gen !== generation) return; // a newer refresh started meanwhile
-  if (d === dir) ticket = t;
+  if (d === dir) topic = t;
   if (t.peek.ok) {
     bar.text = `$(checklist) ${path.basename(d)}: ${t.peek.status || 'nothing yet'}`;
-    bar.tooltip = 'Prep: Review ticket';
+    bar.tooltip = 'Prep: Review topic';
   } else {
     bar.text = `$(warning) ${path.basename(d)}: prep.js failed`;
     bar.tooltip = t.peek.error;
@@ -96,8 +96,8 @@ async function refresh() {
 }
 
 async function review() {
-  // With the panel in front there may be no ticket file left in view.
-  let d = ticketInView() || (panel?.active ? dir : null);
+  // With the panel in front there may be no topic file left in view.
+  let d = topicInView() || (panel?.active ? dir : null);
   if (!d) d = await pick();
   if (!d) return;
   if (d !== dir) { dir = d; tab = 'facts'; pos.facts = pos.questions = null; }
@@ -106,7 +106,7 @@ async function review() {
       { enableScripts: true, retainContextWhenHidden: true });
     nonce = crypto.randomBytes(16).toString('hex');
     shown = null;
-    panel.onDidDispose(() => { panel = undefined; dir = undefined; ticket = undefined; refresh(); });
+    panel.onDidDispose(() => { panel = undefined; dir = undefined; topic = undefined; refresh(); });
     panel.webview.onDidReceiveMessage(onMessage);
   }
   panel.title = `Prep: ${path.basename(d)}`;
@@ -115,12 +115,12 @@ async function review() {
 }
 
 async function pick() {
-  const files = await vscode.workspace.findFiles('**/.prep/*/{facts,questions,grilling}.md', '**/node_modules/**');
+  const files = await vscode.workspace.findFiles(`**/{${prep.TOPIC_FILES.join(',')}}`, '**/node_modules/**');
   const dirs = [...new Set(files.map((f) => path.dirname(f.fsPath)))].sort();
-  if (!dirs.length) { vscode.window.showInformationMessage('No .prep/<ticket> folders in this workspace.'); return null; }
+  if (!dirs.length) { vscode.window.showInformationMessage('No topics in this workspace: no folder has a facts.md, grilling.md or verify.md.'); return null; }
   const choice = await vscode.window.showQuickPick(
-    dirs.map((d) => ({ label: path.basename(d), description: vscode.workspace.asRelativePath(path.dirname(path.dirname(d))), d })),
-    { placeHolder: 'Ticket to review' });
+    dirs.map((d) => ({ label: path.basename(d), description: vscode.workspace.asRelativePath(path.dirname(d)), d })),
+    { placeHolder: 'Topic to review' });
   return choice ? choice.d : null;
 }
 
@@ -129,7 +129,7 @@ async function pick() {
 // batches, so finished items stay reachable without the whole history.
 
 /** @returns {import('./prep').PeekOk | null} */
-const peekOk = () => (ticket && ticket.peek.ok ? ticket.peek : null);
+const peekOk = () => (topic && topic.peek.ok ? topic.peek : null);
 
 /**
  * The newest batch that holds any of these items. Counted per kind: a batch
@@ -145,18 +145,18 @@ const pending = (t, item) => (t === 'facts' ? factPending(item) : questionPendin
 
 /** Live facts: the latest batch, and pending or replied-to ones from earlier batches. */
 function factList() {
-  if (!ticket) return [];
-  const facts = [...ticket.facts.values()].filter((f) => !f.dead);
+  if (!topic) return [];
+  const facts = [...topic.facts.values()].filter((f) => !f.dead);
   const latest = latestBatch(facts);
   return facts.filter((f) => f.batch === latest || factPending(f) || f.notes.some((n) => n.kind === 'REPLY'));
 }
 
-/** Questions (questions.md, then grilling.md): the latest batch, and any still open or with PM. */
+/** Questions (questions.md, grilling.md, then verify.md): the latest batch, and any still open or with PM. */
 function questionList() {
-  if (!ticket) return [];
+  if (!topic) return [];
   const p = peekOk();
-  const latest = latestBatch([...ticket.questions.values()]);
-  return [...ticket.questions.values()].filter((q) =>
+  const latest = latestBatch([...topic.questions.values()]);
+  return [...topic.questions.values()].filter((q) =>
     q.batch === latest || !!p?.open.includes(q.id) || !!p?.pm.includes(q.id));
 }
 
@@ -189,7 +189,7 @@ async function onMessage(msg) {
   // out before it could listen.
   if (msg.type === 'ready') { if (shown) panel?.webview.postMessage({ type: 'update', regions: shown }); return; }
   if (msg.type === 'open') { await open(msg); return; }
-  if (!dir || !ticket) { idle(); return; }
+  if (!dir || !topic) { idle(); return; }
   if (msg.type === 'tab' || msg.type === 'nav') {
     if (msg.type === 'tab') tab = msg.tab;
     else {
@@ -243,7 +243,7 @@ const idle = () => { panel?.webview.postMessage({ type: 'idle' }); };
 
 /** Writes the edit to the file. False when there was nothing to write. */
 function write(msg) {
-  if (!dir || !ticket) return false;
+  if (!dir || !topic) return false;
   switch (msg.type) {
     case 'confirm':
       prep.tick(dir, msg.id);
@@ -258,7 +258,7 @@ function write(msg) {
       prep.addNote(dir, msg.type === 'comment' ? 'COMMENT' : 'CORRECTION', msg.id, msg.text);
       return true;
     case 'answer': {
-      const q = ticket.questions.get(msg.id);
+      const q = topic.questions.get(msg.id);
       if (!q || !msg.text.trim()) return false;
       prep.answer(q, msg.text);
       return true;
@@ -271,14 +271,14 @@ const byNumber = (a, b) => Number(a.slice(1)) - Number(b.slice(1));
 const oneLine = (s) => s.replace(/\s+/g, ' ').trim();
 
 /**
- * Makes the same change to the panel's copy of the ticket that write() made
+ * Makes the same change to the panel's copy of the topic that write() made
  * to the file, so the panel can move on before prep.js --peek reports back.
  */
 function applyLocally(msg) {
-  if (!ticket) return;
+  if (!topic) return;
   const p = peekOk();
-  const f = ticket.facts.get(msg.id);
-  const q = ticket.questions.get(msg.id);
+  const f = topic.facts.get(msg.id);
+  const q = topic.questions.get(msg.id);
   const settled = () => { if (p) p.unconfirmed = p.unconfirmed.filter((x) => x !== msg.id); };
   switch (msg.type) {
     case 'confirm':
@@ -310,19 +310,19 @@ function applyLocally(msg) {
 // ── Rendering ────────────────────────────────────────────────────────────────
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-/** Folders a cited path may be relative to; set by render() for its ticket. */
+/** Folders a cited path may be relative to; set by render() for its topic. */
 let bases = [];
 const inline = (s) => annotate(linkify(esc(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/`([^`]+)`/g, '<code>$1</code>'), bases), describe);
 
 /** What a fact or question number refers to, for its hover. */
 function describe(id) {
-  const f = ticket?.facts.get(id);
+  const f = topic?.facts.get(id);
   if (f) {
     // A struck line ends "~~ replaced by F9"; say so up front.
     const struck = /^(.*?)~~ replaced by (F\d+)(.*)$/.exec(f.text);
     return struck ? `(struck, replaced by ${struck[2]}) ${struck[1]}${struck[3]}` : f.text;
   }
-  const q = ticket?.questions.get(id);
+  const q = topic?.questions.get(id);
   if (!q) return undefined;
   return q.answer.length ? `${q.title}\nAnswer: ${q.answer.join(' ')}` : q.title;
 }
@@ -354,12 +354,12 @@ function notes(f) {
 
 /**
  * Where a fact came from, read off its citation: `(src: ...)` is from the
- * code, `(Qn)` or `(Gn)` is the user's answer, `(replaces Fn)` alone is the
+ * code, `(Qn)`, `(Gn)` or `(Vn)` is the user's answer, `(replaces Fn)` alone is the
  * user's correction, and no citation is the model's own claim. Display only; the files carry no new syntax.
  */
 function provenance(text) {
   if (/\(src: [^)]*\)/.test(text)) return 'from code';
-  if (/\([QG][0-9]+\)/.test(text)) return 'your answer';
+  if (/\([QGV][0-9]+\)/.test(text)) return 'your answer';
   if (/\(replaces F[0-9]+\)/.test(text)) return 'your correction';
   return 'model claim';
 }
@@ -439,6 +439,7 @@ function questionCard(q, i, n, left) {
       <div class="id">${id}${state}</div>
       <div class="title">${inline(q.title)}</div>
       <div class="body">${md(q.body)}</div>
+      ${q.cause ? `<p class="cause">Why it was missed: ${esc(q.cause)}</p>` : ''}
       ${q.rec.length ? `<div class="rec">➡️ ${md(q.rec)}</div>` : ''}
       ${answer}
     </div>`;
@@ -453,14 +454,14 @@ function nav(i, n, left) {
 }
 
 function render() {
-  if (!panel || !ticket) return;
-  const p = ticket.peek;
-  bases = basesFor(ticket.dir, (vscode.workspace.workspaceFolders || []).map((w) => w.uri.fsPath));
+  if (!panel || !topic) return;
+  const p = topic.peek;
+  bases = basesFor(topic.dir, (vscode.workspace.workspaceFolders || []).map((w) => w.uri.fsPath));
   let main;
   const facts = factList();
   const questions = questionList();
   const factsLeft = p.ok ? p.unconfirmed.length : 0;
-  const questionsLeft = [...ticket.questions.values()].filter(questionPending).length;
+  const questionsLeft = [...topic.questions.values()].filter(questionPending).length;
   if (!p.ok) {
     main = `<div class="error"><strong>prep.js --peek failed.</strong><pre>${esc(p.error)}</pre>
       Check the <code>factPrep.nodePath</code> and <code>factPrep.scriptPath</code> settings.</div>`;
@@ -479,7 +480,7 @@ function render() {
     tabs: `
     <button class="${tab === 'facts' ? 'on' : 'secondary'}" data-act="tab" data-tab="facts">Facts (${factsLeft})</button>
     <button class="${tab === 'questions' ? 'on' : 'secondary'}" data-act="tab" data-tab="questions">Questions (${questionsLeft})</button>`,
-    status: p.ok ? esc(p.status || 'Nothing written for this ticket yet.') : '',
+    status: p.ok ? esc(p.status || 'Nothing written for this topic yet.') : '',
     main,
     record,
   };
@@ -510,6 +511,7 @@ function render() {
   .title { font-weight: bold; }
   .rec { border-left: 3px solid var(--vscode-textLink-foreground); padding-left: 8px; margin: 8px 0; }
   .rec p:first-child { display: inline; }
+  .cause { color: var(--vscode-descriptionForeground); }
   .done { font-weight: normal; color: var(--vscode-testing-iconPassed, var(--vscode-descriptionForeground)); }
   .notes { margin: 0 0 8px; padding-left: 18px; color: var(--vscode-descriptionForeground); }
   .answer { margin-top: 8px; }
@@ -544,7 +546,7 @@ function render() {
   const vscode = acquireVsCodeApi();
   const val = (id) => { const el = document.getElementById(id); return el ? el.value : ''; };
 
-  // The panel re-renders whenever a .prep file changes, which can be while
+  // The panel re-renders whenever a topic file changes, which can be while
   // you type. Drafts are kept per item and field, and dropped once sent.
   const drafts = (vscode.getState() || {}).drafts || {};
   const keep = () => vscode.setState({ drafts });

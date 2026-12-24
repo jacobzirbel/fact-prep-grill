@@ -1,5 +1,5 @@
 // @ts-check
-// Reading and writing one ticket's .prep files.
+// Reading and writing one topic's files.
 //
 // Which items are open comes from `prep.js --peek`, never from this file: the
 // script is the one place that decides what is open, unconfirmed or still to
@@ -16,19 +16,22 @@ const path = require('path');
  * @typedef {{ id: string, text: string, line: number, batch: number, ticked: boolean,
  *             dead: boolean, notes: Note[] }} Fact
  * @typedef {{ id: string, title: string, body: string[], rec: string[], batch: number,
- *             answer: string[], answerLine: number, answerEnd: number, file: string }} Question
+ *             cause: string, answer: string[], answerLine: number, answerEnd: number, file: string }} Question
  * @typedef {{ letter: string, text: string, recommended: boolean }} Option
  * @typedef {{ ok: true, status: string, open: string[], pm: string[],
  *             unconfirmed: string[], toRecord: string[] }} PeekOk
  * @typedef {{ ok: false, error: string }} PeekFail
  * @typedef {{ dir: string, facts: Map<string, Fact>, questions: Map<string, Question>,
- *             peek: PeekOk | PeekFail }} Ticket
+ *             peek: PeekOk | PeekFail }} Topic
  */
 
-/** The ticket folder (`.../.prep/<ticket>`) holding this file, or null. */
-function ticketOf(file) {
+/** The files that make a folder a topic. */
+const TOPIC_FILES = ['facts.md', 'grilling.md', 'verify.md'];
+
+/** The folder holding this file, if it is a topic; else null. */
+function topicOf(file) {
   const dir = path.dirname(file);
-  return path.basename(path.dirname(dir)) === '.prep' ? dir : null;
+  return TOPIC_FILES.some((name) => fs.existsSync(path.join(dir, name))) ? dir : null;
 }
 
 /** Text of a file on disk: what prep.js --peek sees too. */
@@ -66,7 +69,7 @@ function parseFacts(lines) {
   return facts;
 }
 
-const QUESTION_RE = /^❓ \*\*([QG]\d+)\*\* - \*\*(.*?)\*\*:\s?(.*)$/;
+const QUESTION_RE = /^❓ \*\*([QGV]\d+)\*\* - \*\*(.*?)\*\*:\s?(.*)$/;
 
 /** @returns {Map<string, Question>} */
 function parseQuestions(lines, file) {
@@ -80,7 +83,7 @@ function parseQuestions(lines, file) {
     if (b) { batch = Number(b[1]); q = null; return; }
     const head = QUESTION_RE.exec(l);
     if (head) {
-      q = { id: head[1], title: head[2], body: head[3] ? [head[3]] : [], rec: [], batch,
+      q = { id: head[1], title: head[2], body: head[3] ? [head[3]] : [], rec: [], batch, cause: '',
             answer: [], answerLine: -1, answerEnd: -1, file };
       qs.set(q.id, q);
       part = 'body';
@@ -100,6 +103,8 @@ function parseQuestions(lines, file) {
       return;
     }
     if (l.startsWith('➡️')) { q.rec.push(l.replace(/^➡️\s*/, '')); part = 'rec'; return; }
+    const why = q.id[0] === 'V' && part === 'body' ? /^Gap cause: (.*)$/.exec(l) : null;
+    if (why) { q.cause = why[1]; return; }
     if (part === 'rec') q.rec.push(l);
     else q.body.push(l);
   });
@@ -178,7 +183,7 @@ function idsAfter(status, label) {
   if (!m || m[1] === 'none') return [];
   const out = [];
   for (const part of m[1].split(', ')) {
-    const r = /^([FQG])(\d+)(?:–[FQG](\d+))?$/.exec(part.trim());
+    const r = /^([FQGV])(\d+)(?:–[FQGV](\d+))?$/.exec(part.trim());
     if (!r) continue;
     for (let n = Number(r[2]); n <= Number(r[3] || r[2]); n++) out.push(r[1] + n);
   }
@@ -213,10 +218,10 @@ function peek(dir) {
   });
 }
 
-/** @returns {Promise<Ticket>} */
+/** @returns {Promise<Topic>} */
 async function load(dir) {
   const questions = new Map();
-  for (const name of ['questions.md', 'grilling.md']) {
+  for (const name of ['questions.md', 'grilling.md', 'verify.md']) {
     const file = path.join(dir, name);
     for (const [id, q] of parseQuestions(readLines(file), file)) questions.set(id, q);
   }
@@ -240,8 +245,8 @@ function edit(file, fn) {
   const uri = vscode.Uri.file(file).toString();
   const open = vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri);
   if (open && open.isDirty) throw new Error(`${name} has unsaved changes; save or revert it first`);
-  // .prep/.lock: prep.js takes the same lock, so neither overwrites the other.
-  const release = lock(path.dirname(path.dirname(file)));
+  // prep.js takes the same lock, so neither overwrites the other.
+  const release = lock(path.dirname(file));
   try {
     const text = fs.readFileSync(file, 'utf8');
     const eol = text.includes('\r\n') ? '\r\n' : '\n';
@@ -257,12 +262,12 @@ function edit(file, fn) {
 }
 
 /**
- * Takes <.prep folder>/.lock the way prep.js does: create it or wait, and take
+ * Takes <topic folder>/.lock the way prep.js does: create it or wait, and take
  * over one older than 30 seconds, whose writer died. Waits at most 3 seconds:
  * a prep.js call holds it for well under that.
  */
-function lock(prepDir) {
-  const file = path.join(prepDir, '.lock');
+function lock(dir) {
+  const file = path.join(dir, '.lock');
   const start = Date.now();
   for (;;) {
     try {
@@ -274,7 +279,7 @@ function lock(prepDir) {
     let age = 0;
     try { age = Date.now() - fs.statSync(file).mtimeMs; } catch { continue; }
     if (age > 30000) { try { fs.unlinkSync(file); } catch { /* someone else took it */ } continue; }
-    if (Date.now() - start > 3000) throw new Error('prep.js is still writing this ticket; try again');
+    if (Date.now() - start > 3000) throw new Error('prep.js is still writing this topic; try again');
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
   }
 }
@@ -314,7 +319,7 @@ function answer(q, text) {
   // A later line that looks like a separator, header, question or answer would
   // end the block early for prep.js; a leading space keeps it plain text.
   const lines = text.split(/\r?\n/).map((l) => l.trimEnd()).filter((l) => l.trim())
-    .map((l, i) => (i > 0 && /^(---\s*$|### |❓ |ANSWER [QG]\d+:)/.test(l) ? ' ' + l : l));
+    .map((l, i) => (i > 0 && /^(---\s*$|### |❓ |ANSWER [QGV]\d+:)/.test(l) ? ' ' + l : l));
   edit(q.file, (file) => {
     const start = file.findIndex((l) => l.startsWith(`ANSWER ${q.id}:`));
     if (start < 0) throw new Error(`ANSWER ${q.id}: is no longer in ${path.basename(q.file)}`);
@@ -329,4 +334,4 @@ function answer(q, text) {
   });
 }
 
-module.exports = { ticketOf, load, parseQuestions, optionsOf, tick, addNote, answer };
+module.exports = { TOPIC_FILES, topicOf, load, parseQuestions, optionsOf, tick, addNote, answer };

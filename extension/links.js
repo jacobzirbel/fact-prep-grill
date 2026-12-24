@@ -9,7 +9,7 @@ const path = require('path');
 const REF_RE = /(https?:\/\/[^\s<>()"'`,;]+)|(\/?(?:[\w.@+-]+\/)*[\w.@+-]+\/?)(?::(\d+)(?:-(\d+))?)?/g;
 
 /**
- * Where a cited path may be relative to: the ticket folder and each folder
+ * Where a cited path may be relative to: the topic folder and each folder
  * above it up to the repository root, then the workspace folders.
  * @param {string} dir @param {string[]} workspaces
  */
@@ -56,8 +56,8 @@ function linkify(html, bases) {
 }
 
 /**
- * Gives each F, Q or G number a hover showing what it refers to. `describe`
- * returns that text, or undefined for a number the ticket doesn't have.
+ * Gives each F, Q, G or V number a hover showing what it refers to. `describe`
+ * returns that text, or undefined for a number the topic doesn't have.
  * @param {string} html @param {(id: string) => string | undefined} describe
  */
 function annotate(html, describe) {
@@ -69,7 +69,7 @@ function annotate(html, describe) {
       return part;
     }
     if (inLink) return part;
-    return part.replace(/\b[FQG]\d+\b/g, (id) => {
+    return part.replace(/\b[FQGV]\d+\b/g, (id) => {
       const text = describe(id);
       if (text === undefined) return id;
       const title = `${id}: ${text}`.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');

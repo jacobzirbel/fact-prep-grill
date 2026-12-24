@@ -45,7 +45,7 @@ Q1 First question?
 -> Yes
 EOF
 )
-check "batch 1" "Batch 1: F1–F2, Q1 appended. Open: Q1. Unconfirmed: F1–F2. Next: F3, Q2, G1." "$out"
+check "batch 1" "Batch 1: F1–F2, Q1 appended. Open: Q1. Unconfirmed: F1–F2. Next: F3, Q2, G1, V1." "$out"
 
 # 2. The user ticks F1, answers Q1, corrects F2, comments on F1.
 sub 's/^- \[ \] \*\*F1\*\*/- [x] **F1**/' .prep/T1/facts.md
@@ -53,7 +53,7 @@ sub 's/^ANSWER Q1:$/ANSWER Q1: yes, first/' .prep/T1/questions.md
 printf 'CORRECTION F2: it is the third fact\nCOMMENT F1: also true on Tuesdays\n' >> .prep/T1/facts.md
 before=$(cat .prep/T1/facts.md)
 out=$("${cmd[@]}" --peek .prep/T1 <<< $'@facts\n- F3 Ignored by peek.')
-expected='Open: Q1. Next: F3, Q2, G1.
+expected='Open: Q1. Next: F3, Q2, G1, V1.
 To record:
 F2 CORRECTION: it is the third fact
 F1 COMMENT: also true on Tuesdays
@@ -66,7 +66,7 @@ check "status matches peek exactly" "$expected" "$out"
 
 # 3. The comment prints once.
 out=$(prep < /dev/null)
-check "comment prints once" 'Open: Q1. Next: F3, Q2, G1.
+check "comment prints once" 'Open: Q1. Next: F3, Q2, G1, V1.
 To record:
 F2 CORRECTION: it is the third fact
 Q1 ANSWER: yes, first' "$out"
@@ -81,7 +81,7 @@ G1 First grilling question?
 -> No
 EOF
 )
-check "batch 2" "Batch 2: F3–F4, G1 appended. Struck F2. Open: G1. Unconfirmed: F3–F4. Next: F5, Q2, G2." "$out"
+check "batch 2" "Batch 2: F3–F4, G1 appended. Struck F2. Open: G1. Unconfirmed: F3–F4. Next: F5, Q2, G2, V1." "$out"
 
 # 5. A fact ruled out of scope leaves Unconfirmed.
 out=$(prep <<'EOF'
@@ -89,7 +89,7 @@ out=$(prep <<'EOF'
 F3
 EOF
 )
-check "out of scope" "F3 out of scope. Open: G1. Unconfirmed: F4. Next: F5, Q2, G2." "$out"
+check "out of scope" "F3 out of scope. Open: G1. Unconfirmed: F4. Next: F5, Q2, G2, V1." "$out"
 
 # 6. The script refuses a boxed fact and writes nothing.
 if out=$(prep 2>&1 <<'EOF'
@@ -135,7 +135,7 @@ COMMENT F1 (seen): also true on Tuesdays
 
 - [ ] **F3** Third fact. (replaces F2) (out of scope)
 - [ ] **F4** First question answered. (Q1)' "$(cat .prep/T1/facts.md)"
-check "out-of-scope.md" '#T1 F3 Third fact. (replaces F2)' "$(cat .prep/out-of-scope.md)"
+check "out-of-scope.md" '#T1 F3 Third fact. (replaces F2)' "$(cat .prep/T1/out-of-scope.md)"
 check "commits" 'prep: #T1 F3 out of scope.
 prep: #T1 Batch 2: F3–F4, G1 appended. Struck F2.
 prep: #T1 Comments seen.
@@ -146,19 +146,19 @@ prep: #T1 Batch 1: F1–F2, Q1 appended.' "$(git log --format=%s)"
 sub 's/^- \[ \] \*\*F4\*\*/- [X] **F4**/' .prep/T1/facts.md
 printf -- '- CORRECTION F4: list-prefixed\nCOMMENT F2: on a struck fact\n' >> .prep/T1/facts.md
 out=$(prep < /dev/null)
-check "[X], unparsed, struck comment" 'Open: G1. Next: F5, Q2, G2.
+check "[X], unparsed, struck comment" 'Open: G1. Next: F5, Q2, G2, V1.
 To record:
 F2 COMMENT: on a struck fact
 ? unparsed: - CORRECTION F4: list-prefixed' "$out"
 out=$(prep < /dev/null)
-check "unparsed keeps printing" 'Open: G1. Next: F5, Q2, G2.
+check "unparsed keeps printing" 'Open: G1. Next: F5, Q2, G2, V1.
 To record:
 ? unparsed: - CORRECTION F4: list-prefixed' "$out"
 
 # 9. A second ticket: CRLF input, no recommendation, @pm by number, chat replies.
 prep2() { "${cmd[@]}" "$@" .prep/T2; }
 out=$(printf '@facts\r\n- F1 One.\r\n- F2 Two.\r\n- F3 Three.\r\n@questions\r\nQ1 Who owns it?\r\n-> Product\r\nQ2 Which colour?\r\n-> none\r\n' | prep2)
-check "CRLF input" "Batch 1: F1–F3, Q1–Q2 appended. Open: Q1–Q2. Unconfirmed: F1–F3. Next: F4, Q3, G1." "$out"
+check "CRLF input" "Batch 1: F1–F3, Q1–Q2 appended. Open: Q1–Q2. Unconfirmed: F1–F3. Next: F4, Q3, G1, V1." "$out"
 check "no recommendation" '1' "$(grep -c '^➡️ No recommendation$' .prep/T2/questions.md)"
 check "files stay LF" '0' "$(grep -c $'\r' .prep/T2/facts.md .prep/T2/questions.md | awk -F: '{s+=$2} END {print s}')"
 refused2() { # refused2 <label> <expected error> <input> [flag]
@@ -166,12 +166,12 @@ refused2() { # refused2 <label> <expected error> <input> [flag]
   if out=$(prep2 ${4:-} 2>&1 <<< "$3"); then out="(accepted)"; fi
   check "$1" "$2" "$out"
 }
-refused2 "unknown section" "prep.js: unknown section @fact; use @facts, @questions, @grill, @replies, @pm, @oos" \
+refused2 "unknown section" "prep.js: unknown section @fact; use @facts, @questions, @grill, @verify, @replies, @pm, @oos" \
   $'@fact\n- F4 Typo.'
 refused2 "@pm with text" "prep.js: an @pm line is a question's number alone, like Q3; prep.js copies its title and recommendation, got: Q1 Who owns it? [Product]" \
   $'@pm\nQ1 Who owns it? [Product]'
 out=$(prep2 <<< $'@pm\nQ1')
-check "@pm by number" "Q1 waiting on PM. Open: Q2. Waiting on PM: Q1. Unconfirmed: F1–F3. Next: F4, Q3, G1." "$out"
+check "@pm by number" "Q1 waiting on PM. Open: Q2. Waiting on PM: Q1. Unconfirmed: F1–F3. Next: F4, Q3, G1, V1." "$out"
 check "pm-questions.md" '#T2 Q1 Who owns it? [Product]' "$(cat .prep/pm-questions.md)"
 
 # 10. A chat reply goes into the files, all or nothing.
@@ -191,7 +191,7 @@ thanks, looks good
 EOF
 )
 check "reply" 'Reply: ticked F1–F2; corrections on F3; comments on F1; answers to Q2.
-Open: Q2. Waiting on PM: Q1. Next: F4, Q3, G1.
+Open: Q2. Waiting on PM: Q1. Next: F4, Q3, G1, V1.
 To record:
 F3 CORRECTION: it is four
 F1 COMMENT: also on Tuesdays
@@ -220,12 +220,12 @@ check "commits off by default: file written" '- [ ] **F5** Five.' "$(grep 'F5' .
 check "commits off by default: no commit" "$n" "$(git rev-list --count HEAD)"
 
 # 12. The lock: a live one makes the call wait, then give up; a stale one is taken over.
-echo 1 > .prep/.lock
+echo 1 > .prep/T2/.lock
 if out=$(PREP_LOCK_WAIT_MS=200 prep2 2>&1 < /dev/null); then out="(accepted)"; fi
-check "live lock" "prep.js: another write to $PWD/.prep is still running ($PWD/.prep/.lock); try again" "$out"
-touch -t 202001010000 .prep/.lock
+check "live lock" "prep.js: another write to $PWD/.prep/T2 is still running ($PWD/.prep/T2/.lock); try again" "$out"
+touch -t 202001010000 .prep/T2/.lock
 prep2 < /dev/null > /dev/null
-check "stale lock taken over, then released" "no lock" "$([[ -e .prep/.lock ]] && echo lock || echo 'no lock')"
+check "stale lock taken over, then released" "no lock" "$([[ -e .prep/T2/.lock ]] && echo lock || echo 'no lock')"
 check "no temp files left" "" "$(find .prep -name '*.tmp')"
 
 # 13. Answers of pm and oos need no model: the script acts on them itself.
@@ -246,23 +246,23 @@ sub 's/^ANSWER Q1:$/ANSWER Q1: pm question/' .prep/T3/questions.md
 before=$(cat .prep/pm-questions.md .prep/T3/*.md)
 out=$(prep3 --peek)
 check "peek shows pm without writing it" 'Q1 waiting on PM.
-Open: Q2–Q3. Waiting on PM: Q1. Unconfirmed: F1–F2. Next: F3, Q4, G1.' "$out"
+Open: Q2–Q3. Waiting on PM: Q1. Unconfirmed: F1–F2. Next: F3, Q4, G1, V1.' "$out"
 check "peek wrote nothing" "$before" "$(cat .prep/pm-questions.md .prep/T3/*.md)"
 check "status matches peek" "$out" "$(prep3 < /dev/null)"
 check "pm logged" '#T3 Q1 Who decides? [Product]' "$(grep '^#T3' .prep/pm-questions.md)"
 out=$(prep3 --reply <<< $'Q2 oos\nF2 oos\nQ1 Product, through the admin page')
 check "reply: oos and the PM's answer" 'Reply: corrections on F2; answers to Q2, Q1. Q2 out of scope. F2 out of scope.
-Open: Q3. Waiting on PM: Q1. Unconfirmed: F1. Next: F3, Q4, G1.
+Open: Q3. Waiting on PM: Q1. Unconfirmed: F1. Next: F3, Q4, G1, V1.
 To record:
 Q1 ANSWER: Product, through the admin page' "$out"
 check "oos logged" '#T3 Q2 Bulk retry?
-#T3 F2 Two.' "$(grep '^#T3' .prep/out-of-scope.md)"
+#T3 F2 Two.' "$(grep '^#T3' .prep/T3/out-of-scope.md)"
 
 # 14. A batch call that also acts on an answer says both, one space apart.
 sub 's/^ANSWER Q3:$/ANSWER Q3: pm/' .prep/T3/questions.md
-check "note before a batch" 'Q3 waiting on PM. Batch 2: F3 appended. Open: none. Waiting on PM: Q1, Q3. Unconfirmed: F1, F3. Next: F4, Q4, G1.' \
+check "note before a batch" 'Q3 waiting on PM. Batch 2: F3 appended. Open: none. Waiting on PM: Q1, Q3. Unconfirmed: F1, F3. Next: F4, Q4, G1, V1.' \
   "$(prep3 <<< $'@facts\n- F3 Three.' | head -1)"
-check "note before a batchless summary" 'F1 out of scope. out-of-scope.md appended. Open: none. Waiting on PM: Q1, Q3. Unconfirmed: F3. Next: F4, Q4, G1.' \
+check "note before a batchless summary" 'F1 out of scope. out-of-scope.md appended. Open: none. Waiting on PM: Q1, Q3. Unconfirmed: F3. Next: F4, Q4, G1, V1.' \
   "$(printf 'CORRECTION F1: oos\n' >> .prep/T3/facts.md; prep3 <<< $'@oos\nDark mode' | head -1)"
 
 # 15. The extension finds the status line under a note. Runs this repo's
@@ -314,7 +314,7 @@ PM-UNCLEAR T4/Q2 (Dana, teams, 2026-12-16): "Which limit?"
 EOF
 before=$(cat .prep/*.md .prep/T4/*.md)
 expected='PM answer to Q1 filed. PM answer to Q9 not filed: Q9 is not in questions.md. PM answer not filed, wrong shape: PM-ANSWER T4/Q2 Dana: five.
-Open: none. Waiting on PM: Q1–Q2. Unconfirmed: F1. Next: F2, Q3, G1.
+Open: none. Waiting on PM: Q1–Q2. Unconfirmed: F1. Next: F2, Q3, G1, V1.
 To record:
 Q1 ANSWER: Product, via the admin page (PM: Dana (PM), teams, 2026-12-16)
 PM reply unclear, for the user (ask the PM again, or answer it yourself):
@@ -329,7 +329,7 @@ PM-ANSWER T4/Q2 Dana: five
 PM-UNCLEAR T4/Q2 (Dana, teams, 2026-12-16): "Which limit?" (seen)' "$(cat .prep/pm-inbox.md)"
 grep -vE 'Q9|Q2 Dana' .prep/pm-inbox.md > "$tmp/inbox" && cat "$tmp/inbox" > .prep/pm-inbox.md
 out=$(prep4 <<< $'@facts\n- F2 Product decides, through the admin page. (Q1)')
-check "inbox: used line not filed again" 'Batch 2: F2 appended. Open: none. Waiting on PM: Q2. Unconfirmed: F1–F2. Next: F3, Q3, G1.' "$out"
+check "inbox: used line not filed again" 'Batch 2: F2 appended. Open: none. Waiting on PM: Q2. Unconfirmed: F1–F2. Next: F3, Q3, G1, V1.' "$out"
 check "pm-questions: answered marked" '#T4 Q1 Who decides? [Product] (answered)
 #T4 Q2 Which limit? [5]' "$(grep '^#T4' .prep/pm-questions.md)"
 echo 'PM-UNCLEAR T4/Q2 (Dana, teams, 2026-12-17): "Hm?"' >> .prep/pm-inbox.md
@@ -343,12 +343,117 @@ check "inbox: commit says what was seen" 'prep: #T4 Unclear PM replies seen.' "$
 prep6() { "${cmd[@]}" .prep/T6; }
 prep6 > /dev/null <<< $'@facts\n- F1 One.'
 out=$(prep6 <<< $'@replies\nF1 It means one.')
-check "reply to a comment" 'Replied on F1. Open: none. Unconfirmed: F1. Next: F2, Q1, G1.' "$out"
+check "reply to a comment" 'Replied on F1. Open: none. Unconfirmed: F1. Next: F2, Q1, G1, V1.' "$out"
 check "reply in facts.md" '### Batch 1
 
 - [ ] **F1** One.
 REPLY F1: It means one.' "$(cat .prep/T6/facts.md)"
 if out=$(prep6 2>&1 <<< $'@replies\nF9 No such fact.'); then out="(accepted)"; fi
 check "refuses a reply to a missing fact" "prep.js: @replies names F9, which is not in facts.md" "$out"
+
+# 18. Any folder is a topic, whatever it's called; topics side by side share
+#     the PM files above them and keep their own out-of-scope.md.
+mkdir -p "$tmp/plain/My topic" "$tmp/plain/other"
+topic() { local t="$tmp/plain/$1"; shift; "${cmd[@]}" "$@" "$t"; }
+out=$(topic 'My topic' <<'EOF'
+@facts
+- F1 One.
+@questions
+Q1 Who decides?
+-> Product
+@oos
+Dark mode
+EOF
+)
+check "topic outside .prep, with a space" 'Batch 1: F1, Q1 appended. out-of-scope.md appended. Open: Q1. Unconfirmed: F1. Next: F2, Q2, G1, V1.' "$out"
+topic 'My topic' > /dev/null <<< $'@oos\nF1'
+check "out-of-scope.md is in the topic" '#My topic Dark mode
+#My topic F1 One.' "$(cat "$tmp/plain/My topic/out-of-scope.md")"
+topic other > /dev/null <<< $'@questions\nQ1 Which limit?\n-> 5'
+topic 'My topic' --reply > /dev/null <<< 'Q1 pm'
+topic other > /dev/null <<< $'@pm\nQ1'
+check "topics share pm-questions.md" '#My topic Q1 Who decides? [Product]
+#other Q1 Which limit? [5]' "$(cat "$tmp/plain/pm-questions.md")"
+echo 'PM-ANSWER My topic/Q1 (Dana, teams, 2026-12-16): "Product"' > "$tmp/plain/pm-inbox.md"
+check "inbox is per topic" 'Open: none. Waiting on PM: Q1. Next: F1, Q2, G1, V1.' "$(topic other < /dev/null)"
+check "inbox: a topic with a space" 'PM answer to Q1 filed.' "$(topic 'My topic' < /dev/null | head -1)"
+check "a topic is found from inside it" 'Open: none. Waiting on PM: Q1. Next: F1, Q2, G1, V1.' "$(cd "$tmp/plain/other" && "${cmd[@]}" --peek .)"
+if out=$("${cmd[@]}" "$tmp/no/such/topic" 2>&1 <<< $'@facts\n- F1 One.'); then out="(accepted)"; fi
+check "refuses a mistyped path" "prep.js: folder $tmp/no/such does not exist" "${out//$PWD/$tmp}"
+if out=$(topic typo 2>&1 <<< $'@facts\n- F2 Two.'); then out="(accepted)"; fi
+check "a refused first call leaves no folder" 'no folder' "$([[ -e $tmp/plain/typo ]] && echo folder || echo 'no folder')"
+
+# 19. The PM files have their own lock, taken only to change them.
+echo 1 > "$tmp/plain/.lock"
+check "a busy PM lock doesn't stop a topic" 'Batch 2: F1 appended. Open: none. Waiting on PM: Q1. Unconfirmed: F1. Next: F2, Q2, G1, V1.' \
+  "$(PREP_LOCK_WAIT_MS=200 topic other <<< $'@facts\n- F1 One.')"
+before=$(cat "$tmp/plain/other/"*.md)
+if out=$(PREP_LOCK_WAIT_MS=200 topic other 2>&1 <<< $'@facts\n- F2 Five. (Q1)'); then out="(accepted)"; fi
+check "a busy PM lock stops a PM write" 'still running' "$(grep -o 'still running' <<< "$out")"
+check "and then nothing is written" "$before" "$(cat "$tmp/plain/other/"*.md)"
+rm "$tmp/plain/.lock"
+
+# 20. V questions work like Q and G, and each names its gap cause.
+v() { topic other "$@"; }
+vrefused() { local out; if out=$(v 2>&1 <<< "$2"); then out="(accepted)"; fi; check "$1" "prep.js: $3" "$out"; }
+causes='branch never opened, wrong fact, shallow read, code changed since'
+vrefused "refuses V without a gap cause" $'@verify\nV1 Stale?\n-> Yes' "V1 has no 'Gap cause: <cause>' line before its '->' line; use one of: $causes"
+vrefused "refuses an unknown gap cause" $'@verify\nV1 Stale?\nGap cause: bad luck\n-> Yes' "V1 has an unknown gap cause 'bad luck'; use one of: $causes"
+vrefused "refuses a gap cause after the recommendation" $'@verify\nV1 Stale?\n-> Yes\nGap cause: wrong fact' "V1: put the 'Gap cause:' line before the '->' line"
+vrefused "refuses Q in @verify" $'@verify\nQ2 Stale?\n-> Yes' "@verify takes V questions, got: Q2 Stale?"
+v > "$tmp/v.out" <<'EOF'
+@verify
+V1 Is the limit still five?
+F1 says one, the code says five.
+A) Five
+B) One
+Gap cause: Code changed since
+-> A, because the code is newer.
+V2 Who owns it?
+Gap cause: branch never opened
+-> none
+V3 Bulk retry?
+Gap cause: shallow read
+-> No
+V4 Which team?
+Gap cause: wrong fact
+-> Core
+EOF
+check "V questions" 'Batch 3: V1–V4 appended. Open: V1–V4. Waiting on PM: Q1. Unconfirmed: F1. Next: F2, Q2, G1, V5.' "$(cat "$tmp/v.out")"
+check "verify.md" '### Batch 3
+
+❓ **V1** - **Is the limit still five?**: F1 says one, the code says five.
+
+- **A)** Five
+- **B)** One
+
+Gap cause: code changed since
+
+➡️ A, because the code is newer.
+
+ANSWER V1:' "$(head -12 "$tmp/plain/other/verify.md")"
+cat > "$tmp/options.js" <<'EOF'
+const Module = require('module');
+const [, , repo, file] = process.argv;
+const load = Module._load;
+Module._load = (name, ...rest) => (name === 'vscode' ? {} : load(name, ...rest));
+const prep = require(`${repo}/extension/prep.js`);
+for (const q of prep.parseQuestions(require('fs').readFileSync(file, 'utf8').split('\n'), file).values()) {
+  console.log(`${q.id} | ${q.cause} | ${prep.optionsOf(q).map((o) => o.letter + o.text + (o.recommended ? '*' : ''))} | ${q.body.join(' ')}`);
+}
+EOF
+check "panel: V questions show their gap cause" 'V1 | code changed since | AFive*,BOne | F1 says one, the code says five.  - **A)** Five - **B)** One
+V2 | branch never opened |  | ' "$(node "$tmp/options.js" "$repo" "$tmp/plain/other/verify.md" | head -2)"
+out=$(v --reply <<< $'V1 yes\nV2 yes\nV3 oos\nV4 pm')
+check "V replies" 'Reply: answers to V1, V2, V3, V4. V3 out of scope. V4 waiting on PM.
+Open: V1–V2. Waiting on PM: Q1, V4. Unconfirmed: F1. Next: F2, Q2, G1, V5.
+To record:
+V1 ANSWER: yes
+V2 ANSWER: yes (there was no recommendation to accept)' "$out"
+check "V in the shared files" '#other V4 Which team? [Core]
+#other V3 Bulk retry?' "$(cat "$tmp/plain/pm-questions.md" "$tmp/plain/other/out-of-scope.md" | grep ' V')"
+check "panel: V questions" 'open V1,V2 | pm Q1,V4 | unconfirmed F1' "$(panel "$tmp/plain/other" | head -1)"
+check "a V citation closes it" 'Batch 4: F2 appended. Struck F1. Open: V2. Waiting on PM: Q1, V4. Unconfirmed: F2. Next: F3, Q2, G1, V5.' \
+  "$(v <<< $'@facts\n- F2 The limit is five. (V1) (replaces F1)' | head -1)"
 
 if [[ $fail -eq 0 ]]; then echo "all passed"; else exit 1; fi
