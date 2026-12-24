@@ -561,6 +561,15 @@ check "rules for a chat reply with more in it" 'How to record:
 - CORRECTION:
 - COMMENT:
 - Not items:' "$(rules --reply <<< 'and rename the flag')"
+# A comment typed mid-round waits for a call without sections.
+start > /dev/null; echo 'COMMENT F1: typed mid-round' >> "$tmp/plain/draft/facts.md"
+check "a call with sections doesn't list a new comment" 0 "$(d <<< $'@facts\n- F2 New.' | grep -c 'COMMENT' || true)"
+check "or mark it seen" 'COMMENT F1: typed mid-round' "$(grep COMMENT "$tmp/plain/draft/facts.md")"
+d <<< $'@drafts\nG1 One.\nG2 Two.' > /dev/null
+check "but it still drops the drafts" 0 "$(grep -c '^Draft fact' "$tmp/plain/draft/grilling.md" || true)"
+check "peek lists it" 'F1 COMMENT: typed mid-round' "$(d --peek | grep COMMENT)"
+check "the next call without input lists it" 'F1 COMMENT: typed mid-round' "$(d < /dev/null | grep '^F1 COMMENT')"
+check "and marks it seen" 'COMMENT F1 (seen): typed mid-round' "$(grep COMMENT "$tmp/plain/draft/facts.md")"
 rm -rf "$tmp/plain/draft"
 check "a fact without its dash" '- [ ] **F1** One.' "$(d <<< $'@facts\nF1 One.' > /dev/null; grep F1 "$tmp/plain/draft/facts.md")"
 

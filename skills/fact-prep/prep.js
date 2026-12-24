@@ -69,6 +69,8 @@
 //     user wrote in the files that is not recorded yet: answers on open
 //     questions, corrections on live facts, and comments not printed before.
 //     A printed comment is marked "COMMENT Fn (seen):", so it prints once.
+//     Only a call without sections prints comments: a call with sections can be
+//     the model's last of a round, so a new comment waits for the next one.
 //     Two kinds print on every call until the user fixes them: a correction
 //     or comment naming a fact that isn't in facts.md ("F99 (not in
 //     facts.md) ..."), and one in the wrong shape ("? unparsed: <line>").
@@ -882,11 +884,14 @@ Write each as under @facts, but without a number or (${open[0].id}); it may end 
     if (rules.length) print(`How to record:\n${rules.map((r) => `- ${r}`).join('\n')}`);
   }
 
-  /** Prints "To record:", then marks the comments it printed as seen. */
-  function pending(other = '') {
+  /**
+   * Prints "To record:", then marks the comments it printed as seen. Without
+   * listComments, new comments are neither printed nor marked.
+   */
+  function pending(other = '', listComments = true) {
     const scan = scanFacts();
     // Facts first: a correction can change what an answer rests on.
-    const lines = [...scan.record];
+    const lines = scan.record.filter((l) => listComments || !/^F[0-9]+ COMMENT: /.test(l));
     // Accepted, but another drafted question is still unanswered: nothing for the model yet.
     const part = drafted();
     const held = new Set(part && part.left.length ? part.accepted.map((q) => q.id) : []);
@@ -906,7 +911,9 @@ Write each as under @facts, but without a number or (${open[0].id}); it may end 
     howToRecord(lines, unclear, other);
 
     if (peek) return;
-    if (lines.length) dropDrafts(); // the model takes over from here
+    // The model takes over from here, or will once it sees a waiting comment.
+    if (lines.length || scan.comments.length) dropDrafts();
+    if (!listComments) return;
     const seen = [...new Set(scan.comments)].sort(numeric);
     if (seen.length === 0) return;
     rewrite(factsFile, (l) => {
@@ -1259,7 +1266,7 @@ Write each as under @facts, but without a number or (${open[0].id}); it may end 
   const status = statusLine();
   if (status) summary += ` ${status}`;
   print(summary);
-  pending();
+  pending('', false);
   if ((asked.Q || asked.G) && blank(sec.drafts)) offerDrafts();
   finish();
   commit(`#${topic} ${written}`);
