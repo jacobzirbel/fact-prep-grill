@@ -22,7 +22,8 @@ Write what the topic is about in `context.md`, with paths to anything worth read
 echo "Raise the upload retry limit. See docs/uploads.md" | claude-fact-prep topics/retry-limit
 ```
 
-The model writes facts and questions, and the command waits. Read and answer in the Prep panel,
+The model writes facts, assumptions (`Assumed: ...`) and questions, and the command waits. Fact-prep
+doesn't ask how to build anything; design choices come up in grilling. Read and answer in the Prep panel,
 then press Enter in the terminal: your answers go to the same session, which still has its context
 and its cache. When there is nothing new to send, it says what is open and costs nothing.
 

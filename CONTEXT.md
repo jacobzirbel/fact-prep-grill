@@ -35,10 +35,10 @@ One of the three phases a topic goes through: fact-prep, grilling, verify. Only 
 _Avoid_: Step, phase
 
 **Fact-prep**:
-The stage that reads the code and lays out the first facts and questions.
+The stage that reads the code and lays out the first facts and assumptions. It asks only what the user knows and the code can't show, never how to build something.
 
 **Grilling**:
-The stage that questions the user about gaps in the facts, working from the facts rather than the code.
+The stage that questions the user about gaps in the facts and about how to build the topic, working from the facts rather than the code. Design starts here.
 
 **Verify**:
 The final stage, which checks all the facts against the code, asks about the problems it finds, and writes the spec. It has one round only.

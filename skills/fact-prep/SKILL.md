@@ -5,7 +5,7 @@ description: Build facts.md and questions.md for a topic, before grilling.
 
 # Fact prep
 
-Lay out the facts and open questions for a topic, so a wrong premise is caught before work is built on it. The user reads every line you write, so don't repeat any of it in chat.
+Lay out what is true and what you are assuming about a topic, so a wrong premise is caught before work is built on it. Don't design anything: how to build it is decided in grilling, which starts from your facts. The user reads every line you write, so don't repeat any of it in chat.
 
 A topic is a folder, and its name is the folder's name. Use the folder the user names; if they named none, pick a short name and say which folder you made. All the topic's files live in it, except `pm-questions.md` and `pm-inbox.md`, which are shared by the topics in the folder above. `context.md`, if it exists, says what the topic is about and what else to read. If facts.md exists, read it first.
 
@@ -30,14 +30,12 @@ node ~/.claude/skills/fact-prep/prep.js <topic folder> <<'EOF'
 - F22 Auth tokens expire after 1h. (src: config/auth.ts:40-45)
 - F23 Retries are per-user. (replaces F12)
 @questions
-Q6 How should retries back off?
-Fixed delay or exponential?
--> Exponential
-Q7 Where should retry state live?
-A) Client memory: simple, but lost on reload
-B) Server table: survives reload, needs a migration
--> B, because reload loss breaks the main flow.
-Q8 Should the UI show the retry count?
+Q6 Which uploads does "failed uploads" mean?
+A) Only those the server rejected
+B) Also those cut off by a lost connection
+-> B, because the ticket's example is a dropped connection.
+Q7 Which retry cap is right?
+The ticket says 5, docs/uploads.md says 3.
 -> none
 @replies
 F9 A store is the code that reads and writes the database.
@@ -57,11 +55,14 @@ One line each, specific, and could be proven wrong. If your reading of the goal 
 - Existing code the work should copy: name the closest example, `Closest pattern for a capped retry: upload client. (src: upload/client.ts:40-62)`. One per kind of change, none if nothing is close.
 - Recording an answer: end in its question, `(Q6)`.
 - Replacing a fact, only on the user's correction or answer: end in `(replaces F12)`, last on the line. An answer that also replaces a fact carries both: `(Q6) (replaces F12)`.
-- A likely answer you didn't look up: write it as a plain fact, but only if getting it wrong would cost rework or a wrong result.
+- An assumption, something likely that you didn't or couldn't look up: start it with `Assumed:`, as in `Assumed: only signed-in users can upload.` Only if getting it wrong would cost rework or a wrong result. Assume things about the goal and what exists, never how it will be built.
+- What a later design choice will turn on, such as a limit, a dependency or how it works today: state it, without saying what to choose or whether it is good.
 
 ### Questions
 
-Ask only about a fork with meaningfully different outcomes that neither context nor a lookup settles. Otherwise look it up, or write the obvious answer as a fact. When unsure, ask.
+Ask only what the user knows and neither the context nor a lookup can tell you: what they mean, what is included, which of two conflicting sources is right, a constraint nobody wrote down. If one answer is likely, write it as an assumption instead. No questions at all is fine.
+
+Never ask how to build it: structure, layers, libraries, where something should live, how it should behave when nobody has said. Those belong to grilling, even when the context lists them as open. If you can't tell whether a question is about the design, leave it out. When the user asks you for such a recommendation, say it is left for grilling: under a question as a fact, `Left for grilling. (Q4)`; under a fact with `@replies`. When the user states a design decision themselves, record it.
 
 A `Q<n> <title>` line, body lines (`A)`, `B)` for options the user must weigh), then one `-> ` line. Recommend when you can, so "yes" is a full answer. Write `-> none` when you can't honestly: too little to go on, options equally good, or it's the user's preference.
 

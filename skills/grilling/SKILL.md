@@ -22,7 +22,7 @@ If the folder has no facts.md, start from its `context.md`, the conversation and
 
 Run the script with `< /dev/null` and record its `To record:` in your first call. Read facts.md and the topic's `out-of-scope.md`, so you don't grill what the user ruled out. When a fact citing `(Qn)` or `(Gn)` is unclear, or an earlier session left a question open, read just that question. Skip any preamble.
 
-A weaker model prepared facts.md, and the user reviewed it. Treat it as a draft with gaps: branches it never opened, assumptions it never listed, findings that rest on a shallow read. Finding those gaps is your first job. The facts themselves change only through the user; if you doubt one, ask about it, citing its number.
+A weaker model prepared facts.md, and the user reviewed it. Treat it as a draft with gaps: branches it never opened, assumptions it never listed, findings that rest on a shallow read. Finding those gaps is your first job. Fact-prep asks nothing about how to build it, so every design choice the facts don't settle is yours to raise. A fact starting with `Assumed:` was never looked up. The facts themselves change only through the user; if you doubt one, ask about it, citing its number.
 
 ## Rounds
 
