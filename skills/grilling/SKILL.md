@@ -5,13 +5,21 @@ description: Grill the user relentlessly about a plan, decision, or idea until s
 
 Interview the user relentlessly until you reach a shared understanding. Map this as a **design tree**: every decision branches into the decisions that hang off it.
 
+## Reading
+
+The point of this process is to save tokens, so read as little as you can:
+
+- Read facts.md once, at the start of the session. After that you know what you wrote, and the script prints what the user changed.
+- Never read questions.md or grilling.md whole. Answered questions are already facts; when you need one item, grep its number.
+- Never read `prep.js`, only run it. If it misbehaves, show the user its output and stop; don't diagnose it.
+
 ## Opening
 
 Grilling works in `<task folder>/.prep/<ticket>/`. For a wayfinder ticket at `issues/NN-<slug>.md`, `<ticket>` is `NN-<slug>`. Otherwise use the ticket the user names; if they named none, pick a short slug and give it in your first message.
 
 If `.prep/<ticket>/facts.md` doesn't exist, start from the conversation and the files the user gave you; the answers you record start facts.md. Skip the rest of this section.
 
-Run the script with `< /dev/null` and record its `To record:` in your first call. Read facts.md, grilling.md if an earlier session left one, and this ticket's lines in `.prep/out-of-scope.md` (those starting `#<ticket> `), so you don't grill what the user ruled out. Don't read questions.md whole: when a fact citing `(Qn)` is unclear, read just that question. Skip any preamble.
+Run the script with `< /dev/null` and record its `To record:` in your first call. Read facts.md and this ticket's lines in `.prep/out-of-scope.md` (those starting `#<ticket> `), so you don't grill what the user ruled out. When a fact citing `(Qn)` or `(Gn)` is unclear, or an earlier session left a question open, read just that question. Skip any preamble.
 
 A weaker model prepared facts.md, and the user reviewed it. Treat it as a draft with gaps: branches it never opened, assumptions it never listed, findings that rest on a shallow read. Finding those gaps is your first job. The facts themselves change only through the user; if you doubt one, ask about it, citing its number.
 

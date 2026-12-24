@@ -7,7 +7,16 @@ description: Build .prep/<ticket>/facts.md and questions.md for a ticket, before
 
 Lay out the facts and open questions for a ticket, so a wrong premise is caught before work is built on it. The user reads every line you write, so chat carries only pointers.
 
-The files live in `<task folder>/.prep/<ticket>/`. For a wayfinder ticket at `issues/NN-<slug>.md`, `<ticket>` is `NN-<slug>`. If facts.md or questions.md exist, read them first.
+The files live in `<task folder>/.prep/<ticket>/`. For a wayfinder ticket at `issues/NN-<slug>.md`, `<ticket>` is `NN-<slug>`. If facts.md exists, read it first.
+
+## Reading
+
+The point of this process is to save tokens, so read as little as you can:
+
+- Read facts.md once, at the start of the session. After that you know what you wrote, and the script prints what the user changed.
+- Never read questions.md or grilling.md whole. Answered questions are already facts; when you need one item, grep its number.
+- Never read `prep.js`, only run it. If it misbehaves, show the user its output and stop; don't diagnose it.
+- In the code, search first, then read only the lines you need, not whole files.
 
 ## Writing
 
