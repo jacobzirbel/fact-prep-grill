@@ -18,6 +18,9 @@ The panel has two tabs:
   its answer. A draft fact is shown under the recommendation; it is recorded as is if you accept
   every recommendation.
 
+A fact that starts with `[name] ` is in that group. Its card shows the name as a heading, with the
+fact's place in the group, such as `auth · 2 of 5`. Keep a group's facts together when writing them.
+
 Prev/Next walk the latest batch plus anything still pending from earlier batches. The panel opens
 on the first pending item and moves to the next one after each confirm, correction or answer.
 

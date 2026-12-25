@@ -366,6 +366,20 @@ function provenance(text) {
   return 'model claim';
 }
 
+/**
+ * A fact's group is a `[name] ` prefix on its text. The card shows it as a
+ * heading, with the fact's place among that group's facts in the list.
+ */
+const GROUP = /^\[([^\]]+)\]\s+/;
+const groupOf = (f) => GROUP.exec(f.text)?.[1];
+
+function groupHeading(f) {
+  const name = groupOf(f);
+  if (!name) return '';
+  const same = factList().filter((x) => groupOf(x) === name);
+  return `<div class="id"><strong>${esc(name)}</strong> · ${same.findIndex((x) => x.id === f.id) + 1} of ${same.length}</div>`;
+}
+
 function factCard(f, i, n, left) {
   const id = esc(f.id);
   const open = factPending(f);
@@ -397,8 +411,9 @@ function factCard(f, i, n, left) {
     ${nav(i, n, `${left} left`)}
     <div class="card">
       <div class="row main">${main}</div>
+      ${groupHeading(f)}
       <div class="id">${id} <span class="badge">${provenance(f.text)}</span>${state}</div>
-      <div class="text">${inline(f.text)}</div>
+      <div class="text">${inline(f.text.replace(GROUP, ''))}</div>
       ${notes(f)}
       ${actions}
     </div>`;
