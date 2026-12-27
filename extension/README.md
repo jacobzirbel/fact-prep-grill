@@ -31,8 +31,10 @@ too.
 
 Hover a fact or question number, such as the `F9` in `(replaces F9)`, to read what it refers to.
 
-When you ask something in a comment, the model's answer shows under that fact as a reply, instead
-of becoming another fact. A fact with a reply stays in Prev/Next after its batch.
+When you ask something in a comment or an answer, the model's answer shows under that fact or
+question as a reply, instead of becoming another fact. Replies are kept in `replies.md`. If your
+answer only asked something, the question is open again, with what you asked shown above the reply.
+A fact or question with a reply stays in Prev/Next after its batch.
 
 Under the card, `To record` shows what the model hasn't recorded yet. The status bar shows the
 topic's status line. Both come from `prep.js --peek`, which changes nothing.

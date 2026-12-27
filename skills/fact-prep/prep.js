@@ -15,6 +15,7 @@
 //   -> B, because reload loss breaks the main flow.
 //   @replies
 //   F9 A store is the code that reads and writes the database.
+//   Q5 A cap per user is the usual choice.
 //   @pm
 //   Q3
 //   @oos
@@ -59,8 +60,11 @@
 //   - appends @facts, @questions, @grill and @verify to facts.md, questions.md,
 //     grilling.md and verify.md under one "### Batch N" header
 //   - strikes every fact named by "(replaces Fn)"
-//   - writes each @replies line, "Fn <text>", into facts.md as "REPLY Fn: ..."
-//     for the user: the answer to their comment, without a new fact
+//   - writes each @replies line, "Fn <text>" or "Qn <text>", into replies.md as
+//     "REPLY Fn: ...", under an "ASKED Fn: ..." line with what the user asked.
+//     Only the user reads replies.md; facts.md is for later sessions
+//   - reopens a question that got a reply but no fact: what the user wrote moves
+//     to that ASKED line, and "ANSWER Qn:" is empty again. A PM's answer stays
 //   - logs each @pm question to pm-questions.md as
 //     "#<topic> Qn <title> [<recommendation>]", copied from its file
 //   - for an @oos fact number, marks the fact "(out of scope)" and logs its
@@ -314,6 +318,7 @@ function main(argv) {
 
   const factsFile = path.join(topicDir, 'facts.md');
   const oosFile = path.join(topicDir, 'out-of-scope.md');
+  const repliesFile = path.join(topicDir, 'replies.md');
   const pmFile = path.join(above, 'pm-questions.md');
   const inboxFile = path.join(above, 'pm-inbox.md');
   const QFILES = { Q: 'questions.md', G: 'grilling.md', V: 'verify.md' };
@@ -726,6 +731,34 @@ Write each as under @facts, but without a number or (${open[0].id}); it may end 
     write(factsFile, lines.join('\n'));
   }
 
+  /** The user's last comment on a fact that a model has seen, or ''. */
+  function lastComment(id) {
+    const pre = `COMMENT ${id} (seen):`;
+    const found = fileLines(factsFile).filter((l) => l.startsWith(pre));
+    return found.length ? found[found.length - 1].slice(pre.length).trim() : '';
+  }
+
+  /**
+   * Empties an open question's answer, so the user can answer again after
+   * reading the reply. Returns what it said, on one line. '' when there is
+   * nothing to empty: no answer, "pm", or an answer that came from the PM.
+   */
+  function reopen(p, n) {
+    const b = answers(p).find((x) => x.n === n);
+    if (!b || PM_ANSWER.test(b.text) || / \(PM: .*\)$/.test(b.text)) return '';
+    const said = [];
+    let here = false;
+    write(qfile(p), read(qfile(p)).split('\n').filter((l) => {
+      if (l.startsWith(`ANSWER ${p}${n}:`)) here = true;
+      else if (l.startsWith('❓ ') || l.startsWith('ANSWER ') || /^---[ \t]*$/.test(l) || /^### /.test(l)) here = false;
+      if (!here || blank(l)) return true;
+      said.push(l);
+      return l.startsWith(`ANSWER ${p}${n}:`);
+    }).map((l) => (l.startsWith(`ANSWER ${p}${n}:`) ? `ANSWER ${p}${n}:` : l)).join('\n'));
+    touched.add(qfile(p));
+    return said.join(' ').slice(`ANSWER ${p}${n}:`.length).replace(/\s+/g, ' ').trim();
+  }
+
   /** Marks a live fact "(out of scope)" and logs its text. */
   function factOutOfScope(n) {
     const prefix = new RegExp(`^- \\[[ xX]\\] \\*\\*F${n}\\*\\* `);
@@ -871,12 +904,12 @@ Write each as under @facts, but without a number or (${open[0].id}); it may end 
     const any = (re) => lines.some((l) => re.test(l));
     const rules = [];
     if (any(/^[QGV][0-9]+ ANSWER: /)) {
-      rules.push('ANSWER: a fact ending in its question, like (Q4). If it also overrides a fact: (Q4) (replaces F12). If it makes another question pointless, add a fact saying why, ending in that question.');
+      rules.push('ANSWER: a fact ending in its question, like (Q4). If it also overrides a fact: (Q4) (replaces F12). If it makes another question pointless, add a fact saying why, ending in that question. If it asks you something, answer that under @replies as "Q4 <answer>", one line, in plain words, never as a fact. Add a fact only for what it decides; if it decides nothing, add none, and the question reopens for the user to answer.');
     }
     if (any(/\(there was no recommendation to accept\)$/)) rules.push('(there was no recommendation to accept): ask the user what they meant.');
     if (any(/^F[0-9]+ CORRECTION: /)) rules.push("CORRECTION: a new fact with what the user wrote, ending in (replaces F12). Don't look it up, unless it asks for another look.");
     if (any(/^F[0-9]+ COMMENT: /)) {
-      rules.push('COMMENT: if it asks something or wants a response, answer under @replies as "F12 <answer>", one line, in plain words. Add a fact only if the comment settles or reveals something the work depends on. Otherwise nothing.');
+      rules.push('COMMENT: if it asks something or wants a response, answer under @replies as "F12 <answer>", one line, in plain words, never as a fact. Add a fact only if the comment settles or reveals something the work depends on. Otherwise nothing.');
     }
     if (any(/^F[0-9]+ \(not in facts\.md\)|^\? unparsed:/)) rules.push('(not in facts.md) or ? unparsed: record it if the meaning is plain, otherwise ask the user.');
     if (other) rules.push('Not items: something ruled out goes under @oos in a few words; a question sent to the PM goes under @pm as its number alone. Act on the rest if its meaning is plain, otherwise ask the user.');
@@ -1205,9 +1238,11 @@ Write each as under @facts, but without a number or (${open[0].id}); it may end 
   const replies = [];
   for (const line of sec.replies.split('\n')) {
     if (blank(line)) continue;
-    const m = /^(F[0-9]+) (.*\S)/.exec(line);
-    if (!m) die(`an @replies line is 'F3 <answer>', got: ${line}`);
-    if (factLine(m[1].slice(1)) === '') die(`@replies names ${m[1]}, which is not in facts.md`);
+    const m = /^(?:- )?([FQGV][0-9]+) (.*\S)/.exec(line);
+    if (!m) die(`an @replies line is 'F3 <answer>' or 'Q3 <answer>', got: ${line}`);
+    const [p, n] = [m[1][0], m[1].slice(1)];
+    if (p === 'F' && factLine(n) === '') die(`@replies names ${m[1]}, which is not in facts.md`);
+    if (p !== 'F' && questionLine(p, n) === '') die(`@replies names ${m[1]}, which is not in ${path.basename(qfile(p))}`);
     replies.push([m[1], m[2]]);
   }
 
@@ -1223,11 +1258,6 @@ Write each as under @facts, but without a number or (${open[0].id}); it may end 
   }
 
   for (const [old, n] of replaces) strike(old, n);
-
-  for (const [id, text] of replies) {
-    addNote(id, 'REPLY', text);
-    touched.add(factsFile);
-  }
 
   if (pmLines.length) lockPm();
   for (const { text } of pmLines) {
@@ -1248,6 +1278,22 @@ Write each as under @facts, but without a number or (${open[0].id}); it may end 
     }
     touched.add(oosFile);
   }
+
+  // After the facts and @oos, which decide whether a question is still open.
+  const reopened = [];
+  for (const id of new Set(replies.map(([x]) => x))) {
+    const [p, n] = [id[0], id.slice(1)];
+    let said = '';
+    if (p === 'F') said = lastComment(id);
+    else if (!closed(p, n)) {
+      said = reopen(p, n);
+      if (said) reopened.push(id);
+    }
+    const lines = [...(said ? [`ASKED ${id}: ${said}`] : []),
+      ...replies.filter(([x]) => x === id).map(([, text]) => `REPLY ${id}: ${text}`)];
+    append(repliesFile, `${read(repliesFile) === '' ? '' : '\n'}${lines.join('\n')}\n`);
+    touched.add(repliesFile);
+  }
   if (!blank(sec.drafts)) addDrafts(sec.drafts);
 
   // ── Report and commit ──────────────────────────────────────────────────────
@@ -1256,6 +1302,7 @@ Write each as under @facts, but without a number or (${open[0].id}); it may end 
   if (batch) summary = `Batch ${batch}: ${parts.join(', ')} appended.`;
   for (const [old] of replaces) summary += ` Struck F${old}.`;
   if (replies.length) summary += ` Replied on ${[...new Set(replies.map(([id]) => id))].join(', ')}.`;
+  if (reopened.length) summary += ` Reopened ${reopened.join(', ')}.`;
   for (const n of oosFacts) summary += ` F${n} out of scope.`;
   for (const x of oosQs) summary += ` ${x} out of scope.`;
   for (const { id } of pmLines) summary += ` ${id} waiting on PM.`;

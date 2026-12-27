@@ -25,6 +25,10 @@ _Avoid_: Default, suggestion
 The fact a recommendation would become, written along with the question when no more questions would follow. Accepting every recommendation turns the drafts into facts without a model; any other answer drops them.
 _Avoid_: Provisional fact
 
+**Reply**:
+The model's answer to something the user asked in a comment or an answer. Kept apart from the facts, for the user alone. A question whose answer only asked something is open again after its reply.
+_Avoid_: Response, message
+
 **Working folder**:
 The folder a topic's paths are relative to and its sessions start in. Fixed when the first session starts, and never the topic folder itself.
 _Avoid_: Root, repo

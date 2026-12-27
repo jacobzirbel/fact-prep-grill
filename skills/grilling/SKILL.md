@@ -11,6 +11,7 @@ The point of this process is to save tokens, so read as little as you can:
 
 - Read facts.md once, at the start of the session. After that you know what you wrote, and the script prints what the user changed.
 - Never read questions.md or grilling.md whole. Answered questions are already facts; grep a single number, and only when a fact points to it.
+- Never read replies.md: it holds answers to the user's own questions, for the user alone.
 - Never read `prep.js`, only run it. If it misbehaves, show the user its output and stop; don't diagnose it.
 - Don't read code, even when another skill, such as domain-modeling, says to check a statement against it. Offer a lookup instead (see Rounds).
 
@@ -49,6 +50,8 @@ Product sets limits elsewhere in this service.
 -> Product
 G5 Which dashboard shows the retry rate?
 -> none
+@replies
+G1 A server table is a database table only the backend can reach.
 EOF
 ```
 

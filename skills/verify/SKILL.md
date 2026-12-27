@@ -7,7 +7,7 @@ description: Check a prepared topic's facts against the code, ask about the prob
 
 The last check before the spec is written. Check every fact against the code, ask about what is wrong or missing, then write the spec, all in this session.
 
-A topic is a folder: use the one the user names. Its files are `context.md`, `facts.md`, `out-of-scope.md`, and the questions in `questions.md` and `grilling.md`. `spec.md` is the only one you write directly; everything else goes through the script. Never read `prep.js`, only run it.
+A topic is a folder: use the one the user names. Its files are `context.md`, `facts.md`, `out-of-scope.md`, and the questions in `questions.md` and `grilling.md`. `spec.md` is the only one you write directly; everything else goes through the script. Never read `prep.js`, only run it. Never read replies.md: it holds answers to the user's own questions, for the user alone.
 
 ## 1. Check
 
@@ -69,7 +69,7 @@ The user answers in the files or in chat, then tells you. Read their answers fro
 - In the files, or "done": run it with `< /dev/null`.
 - In chat: pass their message as is, with `--reply` before the topic folder and their message in the heredoc.
 
-Record each answer under `To record:` as a fact ending in its question, `- F40 The cap is 3. (V1) (replaces F12)`. Then edit the tagged parts whose answer differs from what you assumed, and remove the tags as their questions close. A spec without tags is final. A question waiting on PM keeps its tag until the answer arrives.
+Record each answer under `To record:` as a fact ending in its question, `- F40 The cap is 3. (V1) (replaces F12)`. If one asks you something, answer that under `@replies`, as the script says; a question it leaves undecided reopens and keeps its tag. Then edit the tagged parts whose answer differs from what you assumed, and remove the tags as their questions close. A spec without tags is final. A question waiting on PM keeps its tag until the answer arrives.
 
 Don't ask a second round. Doubts that remain after the answers go in the spec under "Open points".
 

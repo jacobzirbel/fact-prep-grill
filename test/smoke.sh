@@ -356,17 +356,88 @@ Q2 Hm? (PM: Dana, teams, 2026-12-17)' "$(panel .prep/T4)"
 prep4 < /dev/null > /dev/null
 check "inbox: commit says what was seen" 'prep: #T4 Unclear PM replies seen.' "$(git log -1 --format=%s)"
 
-# 17. A reply to a comment goes under its fact, adds no batch and no fact.
+# 17. A reply goes to replies.md, not facts.md, and adds no batch and no fact.
 prep6() { "${cmd[@]}" .prep/T6; }
 prep6 > /dev/null <<< $'@facts\n- F1 One.'
 out=$(prep6 <<< $'@replies\nF1 It means one.')
 check "reply to a comment" 'Replied on F1. Open: none. Unconfirmed: F1. Next: F2, Q1, G1, V1.' "$out"
-check "reply in facts.md" '### Batch 1
+check "no reply in facts.md" '### Batch 1
 
-- [ ] **F1** One.
-REPLY F1: It means one.' "$(cat .prep/T6/facts.md)"
+- [ ] **F1** One.' "$(cat .prep/T6/facts.md)"
+check "reply in replies.md" 'REPLY F1: It means one.' "$(cat .prep/T6/replies.md)"
+check "reply committed" '.prep/T6/replies.md' "$(git show --name-only --format= HEAD)"
 if out=$(prep6 2>&1 <<< $'@replies\nF9 No such fact.'); then out="(accepted)"; fi
 check "refuses a reply to a missing fact" "prep.js: @replies names F9, which is not in facts.md" "$out"
+
+# 17b. A question whose answer only asked something reopens; one that also
+#      decided something closes with its fact and keeps its answer.
+prep7() { "${cmd[@]}" "$@" .prep/T7; }
+prep7 > /dev/null <<'EOF'
+@facts
+- F1 One.
+@questions
+Q1 Which limit?
+-> 5
+Q2 Who decides?
+-> Product
+Q3 Which day?
+-> Monday
+Q4 Which size?
+-> Small
+EOF
+sub 's/^ANSWER Q1:$/ANSWER Q1: is 5 normal?/' .prep/T7/questions.md
+awk '{print} /^ANSWER Q1:/ {print "and who set it?"}' .prep/T7/questions.md > "$tmp/q" && cat "$tmp/q" > .prep/T7/questions.md
+sub 's/^ANSWER Q2:$/ANSWER Q2: Product. Who is that now?/' .prep/T7/questions.md
+sub 's/^ANSWER Q4:$/ANSWER Q4: pm/' .prep/T7/questions.md
+printf 'COMMENT F1: why?\n' >> .prep/T7/facts.md
+prep7 < /dev/null > /dev/null
+printf 'COMMENT F1: typed later\n' >> .prep/T7/facts.md
+out=$(prep7 <<'EOF'
+@facts
+- F2 Product decides. (Q2)
+@replies
+Q1 Yes, and Product set it.
+Q2 Dana.
+Q4 Nobody knows yet.
+F1 Because.
+F1 And so on.
+EOF
+)
+check "replies to questions" 'Batch 2: F2 appended. Replied on Q1, Q2, Q4, F1. Reopened Q1. Open: Q1, Q3. Waiting on PM: Q4. Unconfirmed: F1–F2. Next: F3, Q5, G1, V1.' "$out"
+check "replies.md" 'ASKED Q1: is 5 normal? and who set it?
+REPLY Q1: Yes, and Product set it.
+
+REPLY Q2: Dana.
+
+REPLY Q4: Nobody knows yet.
+
+ASKED F1: why?
+REPLY F1: Because.
+REPLY F1: And so on.' "$(cat .prep/T7/replies.md)"
+check "only the reopened answer is emptied" 'ANSWER Q1:
+ANSWER Q2: Product. Who is that now?
+ANSWER Q3:
+ANSWER Q4: pm' "$(grep -A1 '^ANSWER' .prep/T7/questions.md | grep -v '^-*$')"
+check "a reopened question can be answered in chat" 'Q1 ANSWER: 5' "$(prep7 --reply <<< 'Q1 5' | grep '^Q1')"
+printf 'PM-ANSWER T7/Q4 (Dana, teams, 2026-12-16): "Large"\n' >> .prep/pm-inbox.md
+prep7 < /dev/null > /dev/null
+check "a reply never empties the PM's answer" 'Q4 ANSWER: Large (PM: Dana, teams, 2026-12-16)' "$(prep7 <<< $'@replies\nQ4 Fine.' | grep '^Q4')"
+if out=$(prep7 2>&1 <<< $'@replies\nG1 No such question.'); then out="(accepted)"; fi
+check "refuses a reply to a missing question" "prep.js: @replies names G1, which is not in grilling.md" "$out"
+cat > "$tmp/replies.js" <<'EOF'
+const Module = require('module');
+const [, , repo, dir] = process.argv;
+const settings = { nodePath: process.execPath, scriptPath: `${repo}/skills/fact-prep/prep.js` };
+const vscode = { workspace: { getConfiguration: () => ({ get: (k) => settings[k] }) } };
+const load = Module._load;
+Module._load = (name, ...rest) => (name === 'vscode' ? vscode : load(name, ...rest));
+require(`${repo}/extension/prep.js`).load(dir).then(({ facts, questions }) => {
+  for (const id of ['F1', 'Q1', 'Q2']) console.log(id, (facts.get(id) || questions.get(id)).notes.map((n) => `${n.kind}: ${n.text}`).join(' | '));
+});
+EOF
+check "panel: replies under their items, after the comment" 'F1 COMMENT: why? | REPLY: Because. | REPLY: And so on. | COMMENT: typed later
+Q1 ASKED: is 5 normal? and who set it? | REPLY: Yes, and Product set it.
+Q2 REPLY: Dana.' "$(node "$tmp/replies.js" "$repo" .prep/T7)"
 
 # 18. Any folder is a topic, whatever it's called; topics side by side share
 #     the PM files above them and keep their own out-of-scope.md.

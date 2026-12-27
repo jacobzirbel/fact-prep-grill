@@ -15,6 +15,7 @@ The point of this process is to save tokens, so read as little as you can:
 
 - Read facts.md once, at the start of the session. After that you know what you wrote, and the script prints what the user changed.
 - Never read questions.md or grilling.md whole. Answered questions are already facts; when you need one item, grep its number.
+- Never read replies.md: it holds answers to the user's own questions, for the user alone.
 - Never read `prep.js`, only run it. If it misbehaves, show the user its output and stop; don't diagnose it.
 - In the code, search first, then read only the lines you need, not whole files.
 
@@ -39,6 +40,7 @@ The ticket says 5, docs/uploads.md says 3.
 -> none
 @replies
 F9 A store is the code that reads and writes the database.
+Q5 A cap per user is the usual choice.
 @oos
 Bulk retry UI
 EOF

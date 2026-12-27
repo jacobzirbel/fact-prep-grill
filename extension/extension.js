@@ -38,7 +38,7 @@ function activate(context) {
 
   // prep.js appends and commits while the panel is open; follow it.
   let timer;
-  const watcher = vscode.workspace.createFileSystemWatcher('**/{facts,questions,grilling,verify,out-of-scope,pm-questions,pm-inbox}.md');
+  const watcher = vscode.workspace.createFileSystemWatcher('**/{facts,questions,grilling,verify,out-of-scope,replies,pm-questions,pm-inbox}.md');
   const changed = () => { clearTimeout(timer); timer = setTimeout(refresh, 250); };
   watcher.onDidChange(changed);
   watcher.onDidCreate(changed);
@@ -151,13 +151,13 @@ function factList() {
   return facts.filter((f) => f.batch === latest || factPending(f) || f.notes.some((n) => n.kind === 'REPLY'));
 }
 
-/** Questions (questions.md, grilling.md, then verify.md): the latest batch, and any still open or with PM. */
+/** Questions (questions.md, grilling.md, then verify.md): the latest batch, and any still open, with PM or replied to. */
 function questionList() {
   if (!topic) return [];
   const p = peekOk();
   const latest = latestBatch([...topic.questions.values()]);
   return [...topic.questions.values()].filter((q) =>
-    q.batch === latest || !!p?.open.includes(q.id) || !!p?.pm.includes(q.id));
+    q.batch === latest || !!p?.open.includes(q.id) || !!p?.pm.includes(q.id) || q.notes.length > 0);
 }
 
 const list = (t) => (t === 'facts' ? factList() : questionList());
@@ -345,7 +345,7 @@ function md(lines) {
   return list ? html + '</ul>' : html;
 }
 
-const NOTE_LABEL = { CORRECTION: 'Correction', COMMENT: 'Comment', REPLY: '↳ Reply' };
+const NOTE_LABEL = { CORRECTION: 'Correction', COMMENT: 'Comment', ASKED: 'You asked', REPLY: '↳ Reply' };
 
 function notes(f) {
   if (!f.notes.length) return '';
@@ -459,6 +459,7 @@ function questionCard(q, i, n, left) {
       ${q.cause ? `<p class="cause">Why it was missed: ${esc(q.cause)}</p>` : ''}
       ${q.rec.length ? `<div class="rec">➡️ ${md(q.rec)}</div>` : ''}
       ${q.drafts.length ? `<div class="cause">Recorded if you accept every recommendation:<ul>${q.drafts.map((d) => `<li>${inline(d)}</li>`).join('')}</ul></div>` : ''}
+      ${notes(q)}
       ${answer}
     </div>`;
 }

@@ -120,6 +120,7 @@ A topic is any folder, and its name is the folder's name:
     grilling.md       G, from grilling
     verify.md         V, from verify
     out-of-scope.md
+    replies.md        the model's answers to what you asked; no model reads it
     spec.md
     .prep-state.json  written only by the command
 ```
@@ -234,8 +235,17 @@ G and V questions work like Q. Lines that don't start with a number go to the mo
 - `CORRECTION F5: <text>` in `facts.md`, for a fact that's wrong
 - `COMMENT F5: <text>` in `facts.md`, on a ticked fact
 
-If a comment asks something, the model answers under the fact as `REPLY F5: <text>` rather than
-adding another fact.
+If a comment or an answer asks something, the model answers in `replies.md`, not in `facts.md`,
+which later sessions read:
+
+```
+ASKED Q6: is a cap per user normal?
+REPLY Q6: Yes, most services do it that way.
+```
+
+The panel shows the reply under its fact or question. If your answer decided something too, that
+part becomes a fact. If it only asked, the question reopens with an empty `ANSWER` line, so you can
+answer it after reading the reply. `REPLY` lines from before `replies.md` stay in `facts.md`.
 
 Then press Enter where `claude-fact-prep` waits, or in a session of your own tell the model you answered. `prep.js` lists what isn't recorded yet under
 `To record:`.

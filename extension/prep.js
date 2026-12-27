@@ -16,7 +16,7 @@ const path = require('path');
  * @typedef {{ id: string, text: string, line: number, batch: number, ticked: boolean,
  *             dead: boolean, notes: Note[] }} Fact
  * @typedef {{ id: string, title: string, body: string[], rec: string[], batch: number,
- *             cause: string, drafts: string[], answer: string[], answerLine: number, answerEnd: number, file: string }} Question
+ *             cause: string, drafts: string[], notes: Note[], answer: string[], answerLine: number, answerEnd: number, file: string }} Question
  * @typedef {{ letter: string, text: string, recommended: boolean }} Option
  * @typedef {{ ok: true, status: string, open: string[], pm: string[],
  *             unconfirmed: string[], toRecord: string[] }} PeekOk
@@ -45,7 +45,8 @@ const BATCH_RE = /^### Batch (\d+)\s*$/;
 
 /**
  * Every fact, struck and out-of-scope ones marked dead, each with the
- * CORRECTION, COMMENT and REPLY lines that name it.
+ * CORRECTION, COMMENT and REPLY lines that name it. prep.js now writes replies
+ * to replies.md; a REPLY line here is from before that.
  * @returns {Map<string, Fact>}
  */
 function parseFacts(lines) {
@@ -69,6 +70,36 @@ function parseFacts(lines) {
   return facts;
 }
 
+/**
+ * Adds what replies.md says to the facts and questions it names. An ASKED line
+ * holds what the user asked. For a fact that is a comment still in facts.md, so
+ * the reply goes right after it; for a question, its answer was emptied, so the
+ * ASKED line is shown as well.
+ * @param {Map<string, Fact>} facts
+ * @param {Map<string, Question>} questions
+ */
+function addReplies(lines, facts, questions) {
+  /** @type {Map<string, number>} */
+  const at = new Map(); // where a fact's next reply goes
+  for (const l of lines) {
+    const m = /^(ASKED|REPLY) ([FQGV]\d+): (.*)$/.exec(l);
+    if (!m) continue;
+    const [, kind, id, text] = m;
+    const note = { kind, text, seen: false };
+    const f = facts.get(id);
+    if (!f) { questions.get(id)?.notes.push(note); continue; }
+    if (kind === 'ASKED') {
+      const i = f.notes.map((n) => n.kind === 'COMMENT' && oneLine(n.text) === oneLine(text)).lastIndexOf(true);
+      at.set(id, i < 0 ? f.notes.length : i + 1);
+      continue;
+    }
+    let i = at.get(id) ?? f.notes.length;
+    while (f.notes[i]?.kind === 'REPLY') i++;
+    f.notes.splice(i, 0, note);
+    at.set(id, i + 1);
+  }
+}
+
 const QUESTION_RE = /^❓ \*\*([QGV]\d+)\*\* - \*\*(.*?)\*\*:\s?(.*)$/;
 
 /** @returns {Map<string, Question>} */
@@ -83,7 +114,7 @@ function parseQuestions(lines, file) {
     if (b) { batch = Number(b[1]); q = null; return; }
     const head = QUESTION_RE.exec(l);
     if (head) {
-      q = { id: head[1], title: head[2], body: head[3] ? [head[3]] : [], rec: [], batch, cause: '', drafts: [],
+      q = { id: head[1], title: head[2], body: head[3] ? [head[3]] : [], rec: [], batch, cause: '', drafts: [], notes: [],
             answer: [], answerLine: -1, answerEnd: -1, file };
       qs.set(q.id, q);
       part = 'body';
@@ -226,9 +257,11 @@ async function load(dir) {
     const file = path.join(dir, name);
     for (const [id, q] of parseQuestions(readLines(file), file)) questions.set(id, q);
   }
+  const facts = parseFacts(readLines(path.join(dir, 'facts.md')));
+  addReplies(readLines(path.join(dir, 'replies.md')), facts, questions);
   return {
     dir,
-    facts: parseFacts(readLines(path.join(dir, 'facts.md'))),
+    facts,
     questions,
     peek: await peek(dir),
   };
