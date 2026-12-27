@@ -489,6 +489,7 @@ causes='branch never opened, wrong fact, shallow read, code changed since'
 vrefused "refuses V without a gap cause" $'@verify\nV1 Stale?\n-> Yes' "V1 has no 'Gap cause: <cause>' line before its '->' line; use one of: $causes"
 vrefused "refuses an unknown gap cause" $'@verify\nV1 Stale?\nGap cause: bad luck\n-> Yes' "V1 has an unknown gap cause 'bad luck'; use one of: $causes"
 vrefused "refuses a gap cause after the recommendation" $'@verify\nV1 Stale?\n-> Yes\nGap cause: wrong fact' "V1: put the 'Gap cause:' line before the '->' line"
+vrefused "refuses questions next to a clean pass" $'@verify\nV1 Stale?\nGap cause: wrong fact\n-> Yes\nNo problems found.' "@verify holds V questions or 'No problems found.', not both"
 vrefused "refuses Q in @verify" $'@verify\nQ2 Stale?\n-> Yes' "@verify takes V questions, got: Q2 Stale?"
 v > "$tmp/v.out" <<'EOF'
 @verify
@@ -544,6 +545,18 @@ check "V in the shared files" '#other V4 Which team? [Core]
 check "panel: V questions" 'open V1,V2 | pm Q1,V4 | unconfirmed F1' "$(panel "$tmp/plain/other" | head -1)"
 check "a V citation closes it" 'Batch 4: F2 appended. Struck F1. Open: V2. Waiting on PM: Q1, V4. Unconfirmed: F2. Next: F3, Q2, G1, V5.' \
   "$(v <<< $'@facts\n- F2 The limit is five. (V1) (replaces F1)' | head -1)"
+
+# A verify with nothing to ask leaves a verify.md, so the command knows it ran.
+c() { "${cmd[@]}" "$@" "$tmp/plain/clean" 2>&1; }
+c > /dev/null <<< $'@facts\n- F1 One.'
+check "a clean verify" 'No problems found, noted in verify.md. Open: none. Unconfirmed: F1. Next: F2, Q1, G1, V1.' "$(c <<< $'@verify\nNo problems found.')"
+check "a clean verify.md" '### Batch 2
+
+No problems found.' "$(cat "$tmp/plain/clean/verify.md")"
+check "a clean verify leaves nothing open" 'Open: none. Unconfirmed: F1. Next: F2, Q1, G1, V1.' "$(c < /dev/null)"
+check "panel: a clean verify has no questions" 'open  | pm  | unconfirmed F1' "$(panel "$tmp/plain/clean" | head -1)"
+check "a later verify can still ask" 'Batch 3: V1 appended. Open: V1. Unconfirmed: F1. Next: F2, Q1, G1, V2.' \
+  "$(c <<< $'@verify\nV1 Stale?\nGap cause: code changed since\n-> Yes')"
 
 # Draft facts: accepting every recommendation records them without a model.
 d() { "${cmd[@]}" "$@" "$tmp/plain/draft" 2>&1 || true; }

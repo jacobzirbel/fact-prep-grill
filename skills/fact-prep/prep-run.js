@@ -10,7 +10,7 @@
 //
 // The first case that applies wins:
 //   1. another run of this topic is going: say so
-//   2. verify.md or spec.md exists: show the status
+//   2. verify.md exists: show the status
 //   3. the last round was interrupted: resume it
 //   4. --grill, and grilling hasn't started: warn, then start it
 //   5. something is newly answered: run a round
@@ -684,7 +684,7 @@ async function main() {
   const text = pipedText();
   const has = (name) => isFile(path.join(dir, name));
   const started = () => ['facts.md', 'questions.md', 'grilling.md'].some(has);
-  const verifying = () => has('verify.md') || has('spec.md');
+  const verifying = () => has('verify.md');
   if (!text.trim() && !has('context.md') && !started() && !verifying()) stop(HOW_TO_START(dir));
 
   const created = !fs.existsSync(dir);
@@ -696,7 +696,7 @@ async function main() {
   // Verify has started: its own session handles the rest.
   if (verifying()) {
     report(status(dir, true));
-    say(`Verify has started (${has('spec.md') ? 'spec.md' : 'verify.md'} exists). Its session handles the rest; this command does nothing more here.`);
+    say('Verify has started (verify.md exists). Its session handles the rest; this command does nothing more here.');
     if (text.trim()) stop('The text you piped in was not saved');
     return;
   }

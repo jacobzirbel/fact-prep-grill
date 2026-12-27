@@ -39,6 +39,8 @@
 // does too, numbered V, for the verify stage; each V question also has one line
 // naming why the problem was missed, before its "-> " line:
 //   Gap cause: branch never opened | wrong fact | shallow read | code changed since
+// A verify that has nothing to ask holds the line "No problems found." instead,
+// so that verify.md shows it ran.
 // @drafts holds the fact each recommendation would become, "G3 <fact>", for every
 // open Q and G question; a question may have several lines. The script shows
 // them under the question as "Draft fact: ...". Once the user has accepted every
@@ -129,6 +131,8 @@ const OOS_ANSWER = /^(oos|out of scope)[.!]?$/i;
 
 /** Why an earlier stage missed what a V question raises. */
 const GAP_CAUSES = ['branch never opened', 'wrong fact', 'shallow read', 'code changed since'];
+/** What @verify holds when there is nothing to ask. */
+const CLEAN = /^[ \t]*no problems found\.?[ \t]*$/i;
 
 const REPLACES = /\(replaces F([0-9]+)\)$/;
 
@@ -366,6 +370,12 @@ function main(argv) {
   /** This batch's questions of each kind, as text. */
   const asked = { Q: trim(sec.questions), G: trim(sec.grill), V: trim(sec.verify) };
   const anyAsked = () => KINDS.some((p) => asked[p]);
+  /** Verify ran and had nothing to ask. */
+  const clean = asked.V.split('\n').some((l) => CLEAN.test(l));
+  if (clean) {
+    if (asked.V.split('\n').some((l) => !blank(l) && !CLEAN.test(l))) die("@verify holds V questions or 'No problems found.', not both");
+    asked.V = 'No problems found.';
+  }
   const pm = sec.pm;
   const oos = sec.oos;
 
@@ -1144,7 +1154,8 @@ Write each as under @facts, but without a number or (${open[0].id}); it may end 
     facts = boxed.join('\n');
   }
   const SECTIONS = { Q: 'questions', G: 'grill', V: 'verify' };
-  for (const p of KINDS) if (asked[p]) asked[p] = render(p, SECTIONS[p], highestQ(p) + 1, asked[p]);
+  const withQs = KINDS.filter((p) => asked[p] && !(p === 'V' && clean));
+  for (const p of withQs) asked[p] = render(p, SECTIONS[p], highestQ(p) + 1, asked[p]);
 
   /** Refuses a fact citing a file or line that isn't there. Sources in any other form are left alone. */
   const checkSources = (n, text) => {
@@ -1214,7 +1225,7 @@ Write each as under @facts, but without a number or (${open[0].id}); it may end 
     }
     if (ids.length === 0) die(`@${secName} holds no '❓ **${p}<n>**' question`);
   };
-  for (const p of KINDS) if (asked[p]) checkNew(p, SECTIONS[p], asked[p], newQs[p]);
+  for (const p of withQs) checkNew(p, SECTIONS[p], asked[p], newQs[p]);
 
   // @pm takes numbers alone; the title and recommendation come from the file.
   const pmLines = [];
@@ -1320,7 +1331,8 @@ Write each as under @facts, but without a number or (${open[0].id}); it may end 
   // ── Report and commit ──────────────────────────────────────────────────────
   const parts = [span('F', newFacts), ...KINDS.map((p) => span(p, newQs[p]))].filter(Boolean);
   let summary = '';
-  if (batch) summary = `Batch ${batch}: ${parts.join(', ')} appended.`;
+  if (parts.length) summary = `Batch ${batch}: ${parts.join(', ')} appended.`;
+  if (clean) summary += ' No problems found, noted in verify.md.';
   for (const [old] of replaces) summary += ` Struck F${old}.`;
   if (replies.length) summary += ` Replied on ${[...new Set(replies.map(([id]) => id))].join(', ')}.`;
   if (reopened.length) summary += ` Reopened ${reopened.join(', ')}.`;

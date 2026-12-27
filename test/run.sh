@@ -126,12 +126,10 @@ printf '### Batch 2\n' > done/grilling.md
 has "grilling finished" 'Next: run the verify skill' "$(prep done)"
 has "--grill changes nothing once grilling started" 'Next: run the verify skill' "$(prep done --grill)"
 sub 's/^ANSWER Q2: 7$/ANSWER Q2: 8/' t/questions.md
-for f in verify.md spec.md; do
-  cp -R t "v-$f"; echo x > "v-$f/$f"
-  out=$(prep "v-$f")
-  has "$f: verify has started" "Verify has started ($f exists)" "$out"
-  has "$f: never calls claude" 'exit 0' "$out"
-done
+cp -R t verified; echo x > verified/verify.md
+out=$(prep verified)
+has "verify has started" 'Verify has started (verify.md exists)' "$out"
+has "verify has started: never calls claude" 'exit 0' "$out"
 mkdir broken; echo x > broken/context.md; echo '{' > broken/.prep-state.json
 has "a broken state file is named" "broken/.prep-state.json can't be read" "$(prep broken)"
 sleep 30 & other=$!

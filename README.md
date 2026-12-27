@@ -2,7 +2,8 @@
 
 Prepares a topic for building, from the VS Code terminal. Fact-prep lays out the facts and
 open questions; you read every line; grilling questions you on the gaps; verify checks the facts
-against the code and writes the spec. Which model runs each stage is [in flux](#models).
+against the code. The result is `facts.md`, to use for whatever you like: a spec, tickets, the work
+itself. Which model runs each stage is [in flux](#models).
 
 - `skills/fact-prep/` — the fact-prep skill, `prep.js`, the only write path for the topic files,
   and `prep-run.js`, the `claude-fact-prep` command
@@ -100,12 +101,15 @@ function claude-fact-prep {
 ## Verify
 
 When grilling has nothing left to ask, open a new session and run the `verify` skill on the
-topic folder. It checks every fact against the code, asks about the problems as V questions in the
-panel, and writes `spec.md` assuming its own recommendations. Parts of the spec that depend on a
-question carry its number, like `(V3)`. Answer, then tell the same session: it records the
-answers, edits the parts that change and removes the tags. A spec without tags is final.
+topic folder. It checks every fact against the code and asks about the problems as V questions in
+the panel. Answer, then tell the same session: it records the answers as facts. If it finds nothing
+to ask, `verify.md` says `No problems found.`
 
-Once `verify.md` or `spec.md` exists, `claude-fact-prep` only shows the status.
+Verify writes nothing beyond that unless you ask. Say "verify this, then write a spec" and it asks its
+questions, then records your answers and writes the spec in one turn. With nothing to ask, it writes
+the spec right away.
+
+Once `verify.md` exists, `claude-fact-prep` only shows the status.
 
 ## Folders
 
@@ -121,10 +125,9 @@ A topic is any folder, and its name is the folder's name:
     facts.md
     questions.md      Q, from fact-prep
     grilling.md       G, from grilling
-    verify.md         V, from verify
+    verify.md         V, from verify, or a note that it found no problems
     out-of-scope.md
     replies.md        the model's answers to what you asked; no model reads it
-    spec.md
     .prep-state.json  written only by the command
 ```
 

@@ -52,7 +52,7 @@ The stage that reads the code and lays out the first facts, each for the user to
 The stage that questions the user about gaps in the facts and about how to build the topic, working from the facts rather than the code. Design starts here.
 
 **Verify**:
-The final stage, which checks all the facts against the code, asks about the problems it finds, and writes the spec. It has one round only.
+The final stage, which checks all the facts against the code and asks about the problems it finds. It has one round only, and ends with checked facts; what they are used for is up to the user.
 _Avoid_: Review, final check
 
 **Round**:
