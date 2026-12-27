@@ -63,9 +63,9 @@ The user answers in the files or in chat, then tells you. Read their answers fro
 - In the files, or "done": run it with `< /dev/null`.
 - In chat: pass their message as is, with `--reply` before the topic folder and their message in the heredoc.
 
-Record each answer under `To record:` as a fact ending in its question, `- F40 The cap is 3. (V1) (replaces F12)`. If one asks you something, answer that under `@replies`, as the script says; a question it leaves undecided reopens. A question waiting on PM stays open until the answer arrives.
+Record each answer under `To record:` as a fact ending in its question, `- F40 The cap is 3. (V1) (replaces F12)`. If one asks you something, answer that under `@replies`, as the script says; ask a question it leaves undecided again, under a new number. A question waiting on PM stays open until the answer arrives.
 
-Don't ask a second round. A doubt that remains after the answers is a warning.
+Don't ask a second round; asking an unclear question again doesn't count as one. A doubt that remains after the answers is a warning.
 
 If the user asked for something made from the facts, go on to it now, without waiting for them to tick the new facts. Where it rests on a question still open or waiting on PM, or on a doubt, say so in it at that point, with what you assumed.
 

@@ -16,13 +16,14 @@ const path = require('path');
  * @typedef {{ id: string, text: string, line: number, batch: number, ticked: boolean,
  *             dead: boolean, notes: Note[] }} Fact
  * @typedef {{ id: string, title: string, body: string[], rec: string[], batch: number,
- *             cause: string, drafts: string[], notes: Note[], answer: string[], answerLine: number, answerEnd: number, file: string }} Question
+ *             cause: string, drafts: string[], answer: string[], answerLine: number, answerEnd: number, file: string }} Question
  * @typedef {{ letter: string, text: string, recommended: boolean }} Option
+ * @typedef {{ id: string, asked: string, text: string[], read: boolean, lines: string[] }} Reply
  * @typedef {{ ok: true, status: string, open: string[], pm: string[],
  *             unconfirmed: string[], toRecord: string[] }} PeekOk
  * @typedef {{ ok: false, error: string }} PeekFail
  * @typedef {{ dir: string, facts: Map<string, Fact>, questions: Map<string, Question>,
- *             peek: PeekOk | PeekFail }} Topic
+ *             replies: Reply[], peek: PeekOk | PeekFail }} Topic
  */
 
 /** The files that make a folder a topic. */
@@ -40,13 +41,12 @@ function readLines(file) {
 }
 
 const FACT_RE = /^- \[([ xX])\] (~~)?\*\*(F\d+)\*\* (.*)$/;
-const NOTE_RE = /^(CORRECTION|COMMENT|REPLY) (F\d+)( \(seen\))?:\s?(.*)$/;
+const NOTE_RE = /^(CORRECTION|COMMENT) (F\d+)( \(seen\))?:\s?(.*)$/;
 const BATCH_RE = /^### Batch (\d+)\s*$/;
 
 /**
  * Every fact, struck and out-of-scope ones marked dead, each with the
- * CORRECTION, COMMENT and REPLY lines that name it. prep.js now writes replies
- * to replies.md; a REPLY line here is from before that.
+ * CORRECTION and COMMENT lines that name it.
  * @returns {Map<string, Fact>}
  */
 function parseFacts(lines) {
@@ -70,34 +70,31 @@ function parseFacts(lines) {
   return facts;
 }
 
+const REPLY_RE = /^REPLY ([FQGV]\d+)( \(read\))?: (.*)$/;
+
 /**
- * Adds what replies.md says to the facts and questions it names. An ASKED line
- * holds what the user asked. For a fact that is a comment still in facts.md, so
- * the reply goes right after it; for a question, its answer was emptied, so the
- * ASKED line is shown as well.
- * @param {Map<string, Fact>} facts
- * @param {Map<string, Question>} questions
+ * What replies.md says, oldest first. prep.js writes one block per item: an
+ * ASKED line with what the user asked, if anything, then the REPLY lines. The
+ * panel marks a reply the user has read as "REPLY Q4 (read): ...".
+ * @returns {Reply[]}
  */
-function addReplies(lines, facts, questions) {
-  /** @type {Map<string, number>} */
-  const at = new Map(); // where a fact's next reply goes
+function parseReplies(lines) {
+  /** @type {Reply[]} */
+  const replies = [];
+  let asked = null;
+  /** @type {Reply | null} */
+  let last = null;
   for (const l of lines) {
-    const m = /^(ASKED|REPLY) ([FQGV]\d+): (.*)$/.exec(l);
-    if (!m) continue;
-    const [, kind, id, text] = m;
-    const note = { kind, text, seen: false };
-    const f = facts.get(id);
-    if (!f) { questions.get(id)?.notes.push(note); continue; }
-    if (kind === 'ASKED') {
-      const i = f.notes.map((n) => n.kind === 'COMMENT' && oneLine(n.text) === oneLine(text)).lastIndexOf(true);
-      at.set(id, i < 0 ? f.notes.length : i + 1);
-      continue;
-    }
-    let i = at.get(id) ?? f.notes.length;
-    while (f.notes[i]?.kind === 'REPLY') i++;
-    f.notes.splice(i, 0, note);
-    at.set(id, i + 1);
+    const a = /^ASKED ([FQGV]\d+): (.*)$/.exec(l);
+    if (a) { asked = { id: a[1], text: a[2] }; last = null; continue; }
+    const m = REPLY_RE.exec(l);
+    if (!m) { asked = last = null; continue; }
+    const read = !!m[2];
+    if (last && last.id === m[1] && last.read === read) { last.text.push(m[3]); last.lines.push(l); continue; }
+    last = { id: m[1], asked: asked && asked.id === m[1] ? asked.text : '', text: [m[3]], read, lines: [l] };
+    replies.push(last);
   }
+  return replies;
 }
 
 const QUESTION_RE = /^❓ \*\*([QGV]\d+)\*\* - \*\*(.*?)\*\*:\s?(.*)$/;
@@ -114,7 +111,7 @@ function parseQuestions(lines, file) {
     if (b) { batch = Number(b[1]); q = null; return; }
     const head = QUESTION_RE.exec(l);
     if (head) {
-      q = { id: head[1], title: head[2], body: head[3] ? [head[3]] : [], rec: [], batch, cause: '', drafts: [], notes: [],
+      q = { id: head[1], title: head[2], body: head[3] ? [head[3]] : [], rec: [], batch, cause: '', drafts: [],
             answer: [], answerLine: -1, answerEnd: -1, file };
       qs.set(q.id, q);
       part = 'body';
@@ -258,11 +255,11 @@ async function load(dir) {
     for (const [id, q] of parseQuestions(readLines(file), file)) questions.set(id, q);
   }
   const facts = parseFacts(readLines(path.join(dir, 'facts.md')));
-  addReplies(readLines(path.join(dir, 'replies.md')), facts, questions);
   return {
     dir,
     facts,
     questions,
+    replies: parseReplies(readLines(path.join(dir, 'replies.md'))),
     peek: await peek(dir),
   };
 }
@@ -348,6 +345,13 @@ function addNote(dir, kind, id, text) {
   });
 }
 
+/** Marks these REPLY lines as read. Only the ones the user saw: a new one may have arrived meanwhile. */
+function markRead(dir, seen) {
+  edit(path.join(dir, 'replies.md'), (lines) => {
+    lines.forEach((l, i) => { if (seen.includes(l)) lines[i] = l.replace(REPLY_RE, 'REPLY $1 (read): $3'); });
+  });
+}
+
 /** Rewrites the question's "ANSWER Qn:" block with the given text. */
 function answer(q, text) {
   // A later line that looks like a separator, header, question or answer would
@@ -368,4 +372,4 @@ function answer(q, text) {
   });
 }
 
-module.exports = { TOPIC_FILES, topicOf, load, parseQuestions, optionsOf, tick, addNote, answer };
+module.exports = { TOPIC_FILES, topicOf, load, parseQuestions, optionsOf, tick, addNote, markRead, answer };

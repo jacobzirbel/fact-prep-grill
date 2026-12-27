@@ -4,8 +4,12 @@ Review a topic's files one item at a time.
 
 A topic is any folder in the workspace with a `facts.md`, `grilling.md` or `verify.md`. Run
 **Prep: Review topic** from a file in one, or from anywhere to pick a topic.
-The panel has two tabs:
+The panel has three tabs:
 
+- **Replies**: what the model answered when you asked something in an answer, a comment or a
+  correction, all on one page. New ones are on top until you click `Got it`, which goes on to what is
+  still to confirm or answer. The panel opens here when there are new replies, and comes back here when
+  some arrive and nothing is left to do in the tab you are on.
 - **Facts**: confirm a fact (with an optional comment) or send a correction. A confirmed fact can
   be unticked or get another comment. Each fact is labelled by where it came from: `from code`
   (it cites `(src: ...)`), `your answer` (it cites `(Qn)`, `(Gn)` or `(Vn)`), `your
@@ -31,10 +35,8 @@ too.
 
 Hover a fact or question number, such as the `F9` in `(replaces F9)`, to read what it refers to.
 
-When you ask something in a comment or an answer, the model's answer shows under that fact or
-question as a reply, instead of becoming another fact. Replies are kept in `replies.md`. If your
-answer only asked something, the question is open again, with what you asked shown above the reply.
-A fact or question with a reply stays in Prev/Next after its batch.
+Replies are kept in `replies.md`, never as facts. If your answer only asked something, or said the
+question wasn't clear, the question is asked again under a new number, which the reply names.
 
 Under the card, `To record` shows what the model hasn't recorded yet. The status bar shows the
 topic's status line. Both come from `prep.js --peek`, which changes nothing.

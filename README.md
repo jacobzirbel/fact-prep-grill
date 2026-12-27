@@ -250,14 +250,18 @@ If a comment, a correction or an answer asks something, the model answers in `re
 `facts.md`, which later sessions read:
 
 ```
-ASKED Q6: is a cap per user normal?
-REPLY Q6: Yes, most services do it that way.
+ASKED Q6: what is a cap?
+REPLY Q6: The most retries one upload gets. Asked again as Q9.
 ```
 
-The panel shows the reply under its fact or question. If your answer decided something too, that
-part becomes a fact. If it only asked, the question reopens with an empty `ANSWER` line, so you can
-answer it after reading the reply. If a correction only asked, the fact is yours to confirm again: it is
-unticked, and the correction becomes a comment. `REPLY` lines from before `replies.md` stay in `facts.md`.
+The panel shows new replies in its Replies tab, before Facts, until you click `Got it`. If your answer
+decided something too, that part becomes a fact. If it only asked, or you didn't understand the
+question, the model asks it again as a new question, `Q9 ... (replaces Q6)`; Q6 is closed and keeps what
+you wrote. If a correction only asked, the fact is yours to confirm again: it is unticked, and the
+correction becomes a comment.
+
+To put a question off, answer `defer`. It becomes a fact saying that it is not decided yet, and
+grilling asks about it and replaces that fact.
 
 Then press Enter where `claude-fact-prep` waits, or in a session of your own tell the model you answered. `prep.js` lists what isn't recorded yet under
 `To record:`.

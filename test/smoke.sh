@@ -370,8 +370,8 @@ check "reply committed" '.prep/T6/replies.md' "$(git show --name-only --format= 
 if out=$(prep6 2>&1 <<< $'@replies\nF9 No such fact.'); then out="(accepted)"; fi
 check "refuses a reply to a missing fact" "prep.js: @replies names F9, which is not in facts.md" "$out"
 
-# 17b. A question whose answer only asked something reopens; one that also
-#      decided something closes with its fact and keeps its answer.
+# 17b. A question whose answer only asked something is asked again as a new
+#      question; one that also decided something closes with its fact.
 prep7() { "${cmd[@]}" "$@" .prep/T7; }
 prep7 > /dev/null <<'EOF'
 @facts
@@ -393,9 +393,18 @@ sub 's/^ANSWER Q4:$/ANSWER Q4: pm/' .prep/T7/questions.md
 printf 'COMMENT F1: why?\n' >> .prep/T7/facts.md
 prep7 < /dev/null > /dev/null
 printf 'COMMENT F1: typed later\n' >> .prep/T7/facts.md
+if out=$(prep7 2>&1 <<< $'@replies\nQ1 Yes.'); then out="(accepted)"; fi
+check "refuses a reply that leaves an answered question open" 'prep.js: @replies answers Q1, but nothing in this call closes it. Add a fact ending in (Q1) for what the user decided, or ask it again as a new question with a title ending in (replaces Q1)' "$out"
+again() { local out; if out=$(prep7 2>&1 <<< "@questions"$'\n'"$2"); then out="(accepted)"; fi; check "$1" "prep.js: $3" "$out"; }
+again "refuses to ask a missing question again" $'Q5 Which? (replaces Q9)\n-> 5' 'Q5 replaces Q9, which is not in questions.md'
+again "refuses to ask one question again twice" $'Q5 Which? (replaces Q1)\n-> 5\nQ6 What? (replaces Q1)\n-> 5' 'Q1 is replaced twice'
+again "(replaces Qn) ends the title" $'Q5 Which (replaces Q1) limit?\n-> 5' "Q5: '(replaces Q4)' must end the title and name one question, got: ❓ **Q5** - **Which (replaces Q1) limit?**:"
 out=$(prep7 <<'EOF'
 @facts
 - F2 Product decides. (Q2)
+@questions
+Q5 How many tries does one upload get? (replaces Q1)
+-> 5
 @replies
 Q1 Yes, and Product set it.
 Q2 Dana.
@@ -404,10 +413,11 @@ F1 Because.
 F1 And so on.
 EOF
 )
-check "replies to questions" 'Batch 2: F2 appended. Replied on Q1, Q2, Q4, F1. Reopened Q1. Open: Q1, Q3. Waiting on PM: Q4. Unconfirmed: F1–F2. Next: F3, Q5, G1, V1.' "$out"
+check "replies to questions" 'Batch 2: F2, Q5 appended. Replied on Q1, Q2, Q4, F1. Q1 asked again as Q5. Open: Q3, Q5. Waiting on PM: Q4. Unconfirmed: F1–F2. Next: F3, Q6, G1, V1.' "$out"
 check "replies.md" 'ASKED Q1: is 5 normal? and who set it?
-REPLY Q1: Yes, and Product set it.
+REPLY Q1: Yes, and Product set it. Asked again as Q5.
 
+ASKED Q2: Product. Who is that now?
 REPLY Q2: Dana.
 
 REPLY Q4: Nobody knows yet.
@@ -415,11 +425,15 @@ REPLY Q4: Nobody knows yet.
 ASKED F1: why?
 REPLY F1: Because.
 REPLY F1: And so on.' "$(cat .prep/T7/replies.md)"
-check "only the reopened answer is emptied" 'ANSWER Q1:
+check "answers stay as they were" 'ANSWER Q1: is 5 normal?
+and who set it?
 ANSWER Q2: Product. Who is that now?
 ANSWER Q3:
-ANSWER Q4: pm' "$(grep -A1 '^ANSWER' .prep/T7/questions.md | grep -v '^-*$')"
-check "a reopened question can be answered in chat" 'Q1 ANSWER: 5' "$(prep7 --reply <<< 'Q1 5' | grep '^Q1')"
+ANSWER Q4: pm
+ANSWER Q5:' "$(grep -A1 '^ANSWER' .prep/T7/questions.md | grep -v '^-*$')"
+check "the new question can be answered in chat" 'Q5 ANSWER: 5' "$(prep7 --reply <<< 'Q5 5' | grep '^Q5')"
+if out=$(prep7 2>&1 <<< $'@questions\nQ6 Which? (replaces Q1)\n-> 5'); then out="(accepted)"; fi
+check "refuses to ask a closed question again" 'prep.js: Q6 replaces Q1, which is already closed' "$out"
 printf 'PM-ANSWER T7/Q4 (Dana, teams, 2026-12-16): "Large"\n' >> .prep/pm-inbox.md
 prep7 < /dev/null > /dev/null
 check "a reply never empties the PM's answer" 'Q4 ANSWER: Large (PM: Dana, teams, 2026-12-16)' "$(prep7 <<< $'@replies\nQ4 Fine.' | grep '^Q4')"
@@ -429,16 +443,32 @@ cat > "$tmp/replies.js" <<'EOF'
 const Module = require('module');
 const [, , repo, dir] = process.argv;
 const settings = { nodePath: process.execPath, scriptPath: `${repo}/skills/fact-prep/prep.js` };
-const vscode = { workspace: { getConfiguration: () => ({ get: (k) => settings[k] }) } };
+const vscode = { Uri: { file: (f) => f }, workspace: { textDocuments: [], getConfiguration: () => ({ get: (k) => settings[k] }) } };
 const load = Module._load;
 Module._load = (name, ...rest) => (name === 'vscode' ? vscode : load(name, ...rest));
-require(`${repo}/extension/prep.js`).load(dir).then(({ facts, questions }) => {
-  for (const id of ['F1', 'Q1', 'Q2']) console.log(id, (facts.get(id) || questions.get(id)).notes.map((n) => `${n.kind}: ${n.text}`).join(' | '));
+const prep = require(`${repo}/extension/prep.js`);
+const show = ({ facts, replies }) => {
+  console.log('F1', facts.get('F1').notes.map((n) => `${n.kind}: ${n.text}`).join(' | '));
+  for (const r of replies) console.log(r.read ? 'read' : 'new', r.id, `[${r.asked}]`, r.text.join(' / '));
+};
+prep.load(dir).then(async (t) => {
+  show(t);
+  prep.markRead(dir, t.replies.slice(0, 2).flatMap((r) => r.lines));
+  show(await prep.load(dir));
 });
 EOF
-check "panel: replies under their items, after the comment" 'F1 COMMENT: why? | REPLY: Because. | REPLY: And so on. | COMMENT: typed later
-Q1 ASKED: is 5 normal? and who set it? | REPLY: Yes, and Product set it.
-Q2 REPLY: Dana.' "$(node "$tmp/replies.js" "$repo" .prep/T7)"
+check "panel: replies, and marking some as read" 'F1 COMMENT: why? | COMMENT: typed later
+new Q1 [is 5 normal? and who set it?] Yes, and Product set it. Asked again as Q5.
+new Q2 [Product. Who is that now?] Dana.
+new Q4 [] Nobody knows yet.
+new F1 [why?] Because. / And so on.
+new Q4 [] Fine.
+F1 COMMENT: why? | COMMENT: typed later
+read Q1 [is 5 normal? and who set it?] Yes, and Product set it. Asked again as Q5.
+read Q2 [Product. Who is that now?] Dana.
+new Q4 [] Nobody knows yet.
+new F1 [why?] Because. / And so on.
+new Q4 [] Fine.' "$(node "$tmp/replies.js" "$repo" .prep/T7)"
 
 # 18. Any folder is a topic, whatever it's called; topics side by side share
 #     the PM files above them and keep their own out-of-scope.md.
@@ -563,7 +593,7 @@ k() { "${cmd[@]}" "$@" "$tmp/plain/asks" 2>&1; }
 k > /dev/null <<< $'@facts\n- F1 One.\n- F2 Two.\n- F3 Three.'
 k --reply > /dev/null <<< $'F1-F3 ok\nF1 wrong: is it not two?\nF2 wrong: it is five, why two?'
 printf 'COMMENT F3 (seen): why?\nCORRECTION F3: it is four\n' >> "$tmp/plain/asks/facts.md"
-check "a reply to a correction" 'Batch 2: F4 appended. Struck F2. Replied on F1, F2, F3. Reopened F1. Open: none. Unconfirmed: F1, F4. Next: F5, Q1, G1, V1.
+check "a reply to a correction" 'Batch 2: F4 appended. Struck F2. Replied on F1, F2, F3. F1 back to confirm. Open: none. Unconfirmed: F1, F4. Next: F5, Q1, G1, V1.
 To record:
 F3 CORRECTION: it is four' "$(k <<< $'@facts\n- F4 Five. (replaces F2)\n@replies\nF1 No, one.\nF2 A typo.\nF3 Because.')"
 check "only the correction that asked becomes a comment" '- [ ] **F1** One.
@@ -574,6 +604,16 @@ CORRECTION F3: it is four' "$(grep -E '\*\*F1|^C' "$tmp/plain/asks/facts.md" | s
 check "what the corrections asked is in replies.md" 'ASKED F1: is it not two?
 ASKED F2: it is five, why two?
 ASKED F3: why?' "$(grep '^ASKED' "$tmp/plain/asks/replies.md")"
+
+# A question put off becomes a fact that says so, which grilling's decision replaces.
+l() { "${cmd[@]}" "$@" "$tmp/plain/later" 2>&1; }
+l > /dev/null <<< $'@questions\nQ1 What does picking a row do?\n-> It opens the card.'
+l --reply > /dev/null <<< 'Q1 defer'
+check "a deferred question closes" 'Batch 2: F1 appended. Open: none. Unconfirmed: F1. Next: F2, Q2, G1, V1.' \
+  "$(l <<< $'@facts\n- F1 What picking a row does is not decided yet. (Q1)')"
+l > /dev/null <<< $'@grill\nG1 What does picking a row do?\n-> It opens the card.'
+check "grilling's decision replaces it" 'Batch 4: F2 appended. Struck F1. Open: none. Unconfirmed: F2. Next: F3, Q2, G2, V1.' \
+  "$(l <<< $'@facts\n- F2 Picking a row opens its card. (G1) (replaces F1)')"
 
 # Draft facts: accepting every recommendation records them without a model.
 d() { "${cmd[@]}" "$@" "$tmp/plain/draft" 2>&1 || true; }

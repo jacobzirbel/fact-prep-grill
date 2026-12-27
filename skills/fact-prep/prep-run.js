@@ -506,6 +506,18 @@ function closedBy(dir, id) {
   return [...new Set([...facts.keys()].filter((f) => facts.get(f).includes(`(${id})`)).map(current))];
 }
 
+/** The question that asks this one again, by number, or ''. */
+function askedAgain(dir, id) {
+  for (const name of ['questions.md', 'grilling.md', 'verify.md']) {
+    const file = path.join(dir, name);
+    for (const l of isFile(file) ? fs.readFileSync(file, 'utf8').split(/\r?\n/) : []) {
+      const m = /^❓ \*\*([QGV][0-9]+)\*\* - \*\*(.*?)\*\*:/.exec(l);
+      if (m && m[2].endsWith(`(replaces ${id})`)) return m[1];
+    }
+  }
+  return '';
+}
+
 /**
  * Names the answers the user changed while the model was working, on questions
  * a fact now closes: prep.js no longer lists those, so nobody would act on them.
@@ -518,7 +530,9 @@ function reportChangedAnswers(dir, given) {
     if ((given.get(id) || '') === (now.get(id) || '')) continue;
     if (ruledOut.some((l) => `${l} `.startsWith(`#${path.basename(dir)} ${id} `))) continue;
     const facts = closedBy(dir, id);
-    if (!facts.length) continue;
+    const again = askedAgain(dir, id);
+    if (again) say(`You changed the answer to ${id} during this round, but it was asked again as ${again}. Answer that one.`);
+    if (again || !facts.length) continue;
     say(`You changed the answer to ${id} during this round, but ${facts.join(' and ')} already closed it and may rest on the old answer. If so, correct ${facts.join(' or ')}.`);
   }
 }

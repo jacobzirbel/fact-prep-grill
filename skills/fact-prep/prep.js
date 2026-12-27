@@ -67,9 +67,11 @@
 //   - writes each @replies line, "Fn <text>" or "Qn <text>", into replies.md as
 //     "REPLY Fn: ...", under an "ASKED Fn: ..." line with what the user asked.
 //     Only the user reads replies.md; facts.md is for later sessions
-//   - reopens a question that got a reply but no fact: what the user wrote moves
-//     to that ASKED line, and "ANSWER Qn:" is empty again. A PM's answer stays
-//   - does the same for a fact whose correction got a reply but no new fact: the
+//   - closes a question that a new one asks again: "Q9 <title> (replaces Q4)".
+//     The old one keeps its answer, and its reply ends "Asked again as Q9."
+//   - refuses a reply to an answered question that would stay open: the same
+//     call must record a fact for it or ask it again
+//   - hands back a fact whose correction got a reply but no new fact: the
 //     correction becomes a seen comment, and the fact is unticked
 //   - logs each @pm question to pm-questions.md as
 //     "#<topic> Qn <title> [<recommendation>]", copied from its file
@@ -93,8 +95,8 @@
 //   Waiting on PM:   questions logged in pm-questions.md
 //   Unconfirmed:     live facts with neither a tick nor a correction
 //   Next:            the numbers the next new fact, Q, G and V question take
-// A question is closed once a fact ends in (Qn), (Gn) or (Vn), or it is logged in
-// out-of-scope.md. A fact is live until it is struck or out of scope.
+// A question is closed once a fact ends in (Qn), (Gn) or (Vn), a later question
+// replaces it, or it is logged in out-of-scope.md. A fact is live until it is struck or out of scope.
 // out-of-scope.md lives in the topic folder. pm-questions.md and pm-inbox.md
 // live in the folder above, shared by the topics in it. A pm-questions.md line gets " (answered)" once its question
 // closes. PM-ANSWER lines in pm-inbox.md are filed as answers (see
@@ -405,7 +407,7 @@ function main(argv) {
       if (l.startsWith('❓ ') || /^---[ \t]*$/.test(l) || /^### /.test(l)) break;
       if (l.startsWith('➡️ ')) { rec = l.slice('➡️ '.length); break; }
     }
-    return { title, rec };
+    return { title: title.replace(/ \(replaces [QGV][0-9]+\)$/, ''), rec };
   };
   /** In its file, or in this batch. */
   const exists = (p, n) => {
@@ -417,10 +419,16 @@ function main(argv) {
     const re = new RegExp(`^#${escapeRe(topic)} ${p}${n}( |$)`);
     return fileLines(file).some((l) => re.test(l));
   };
-  /** Answered by a fact, or out of scope. */
+  /** The question a heading line asks again, "Q4" for "... (replaces Q4)", or ''. */
+  const asksAgain = (l) => {
+    const title = (/^❓ \*\*[QGV][0-9]+\*\* - \*\*(.*?)\*\*:/.exec(l) || [])[1] || '';
+    return (/\(replaces ([QGV][0-9]+)\)$/.exec(title) || [])[1] || '';
+  };
+  /** Answered by a fact, asked again as a later question, or out of scope. */
   const closed = (p, n) => {
     const re = new RegExp(`^- \\[[ xX]\\] [\\s\\S]*\\(${p}${n}\\)`);
-    return fileLines(factsFile).some((l) => re.test(l)) || logged(oosFile, p, n);
+    return fileLines(factsFile).some((l) => re.test(l)) || logged(oosFile, p, n)
+      || KINDS.some((k) => fileLines(qfile(k)).some((l) => asksAgain(l) === `${p}${n}`));
   };
 
   /** Everything facts.md says: facts, notes on them, and notes in the wrong shape. */
@@ -768,25 +776,11 @@ Write each as under @facts, but without a number or (${open[0].id}); it may end 
     touched.add(factsFile);
   }
 
-  /**
-   * Empties an open question's answer, so the user can answer again after
-   * reading the reply. Returns what it said, on one line. '' when there is
-   * nothing to empty: no answer, "pm", or an answer that came from the PM.
-   */
-  function reopen(p, n) {
+  /** What the user answered, on one line. '' without an answer, for "pm", and for an answer that came from the PM. */
+  function ownAnswer(p, n) {
     const b = answers(p).find((x) => x.n === n);
-    if (!b || PM_ANSWER.test(b.text) || / \(PM: .*\)$/.test(b.text)) return '';
-    const said = [];
-    let here = false;
-    write(qfile(p), read(qfile(p)).split('\n').filter((l) => {
-      if (l.startsWith(`ANSWER ${p}${n}:`)) here = true;
-      else if (l.startsWith('❓ ') || l.startsWith('ANSWER ') || /^---[ \t]*$/.test(l) || /^### /.test(l)) here = false;
-      if (!here || blank(l)) return true;
-      said.push(l);
-      return l.startsWith(`ANSWER ${p}${n}:`);
-    }).map((l) => (l.startsWith(`ANSWER ${p}${n}:`) ? `ANSWER ${p}${n}:` : l)).join('\n'));
-    touched.add(qfile(p));
-    return said.join(' ').slice(`ANSWER ${p}${n}:`.length).replace(/\s+/g, ' ').trim();
+    const text = b ? b.rows.join(' ').replace(/^ANSWER: /, '').replace(/\s+/g, ' ').trim() : '';
+    return PM_ANSWER.test(text) || / \(PM: .*\)$/.test(text) ? '' : text;
   }
 
   /** Marks a live fact "(out of scope)" and logs its text. */
@@ -934,9 +928,9 @@ Write each as under @facts, but without a number or (${open[0].id}); it may end 
     const any = (re) => lines.some((l) => re.test(l));
     const rules = [];
     if (any(/^[QGV][0-9]+ ANSWER: /)) {
-      rules.push('ANSWER: a fact ending in its question, like "- F20 The cap is 5. (Q4)". If it also overrides a fact, end in both: (Q4) (replaces F12). If it makes another question pointless, add a fact saying why, ending in that question. If it asks you something, answer that under @replies as "Q4 <answer>", one line, in plain words, never as a fact. Add a fact only for what it decides; if it decides nothing, add none, and the question reopens for the user to answer.');
+      rules.push('ANSWER: a fact ending in its question, like "- F20 The cap is 5. (Q4)". If it also overrides a fact, end in both: (Q4) (replaces F12). If it makes another question pointless, add a fact saying why, ending in that question. If it puts the question off, like "defer" or "don\'t worry about this", add a fact naming what is open, like "- F20 What picking a row does is not decided yet. (Q4)". If it asks you something, or says the question isn\'t clear, answer that under @replies as "Q4 <answer>", one line, in plain words, never as a fact. Then add a fact for what it decides. If it decides nothing, ask again in the same call, as a new question that is clear by itself and has a title ending in the old number, like "Q9 Where does the list open? (replaces Q4)". Q4 is then closed, and the script tells the user its new number.');
     }
-    if (any(/\(there was no recommendation to accept\)$/)) rules.push('(there was no recommendation to accept): ask the user what they meant.');
+    if (any(/\(there was no recommendation to accept\)$/)) rules.push('(there was no recommendation to accept): ask again, as a new question with a title ending in (replaces Q4).');
     if (any(/^F[0-9]+ CORRECTION: /)) rules.push("CORRECTION: a new fact with what the user wrote, ending in (replaces F12). Don't look it up, unless it asks for another look; then cite what you found before that, (src: file:lines) (replaces F12). If it asks you something, answer that under @replies as 'F12 <answer>', one line, in plain words, never as a fact. Add a fact only for what it corrects; if it corrects nothing, add none, and F12 goes back to the user to confirm.");
     if (any(/^F[0-9]+ COMMENT: /)) {
       rules.push('COMMENT: if it asks something or wants a response, answer under @replies as "F12 <answer>", one line, in plain words, never as a fact. Add a fact only if the comment settles or reveals something the work depends on. Otherwise nothing.');
@@ -1226,6 +1220,8 @@ Write each as under @facts, but without a number or (${open[0].id}); it may end 
     }
   }
 
+  /** Questions this batch asks again: old number -> new one. @type {Map<string, string>} */
+  const again = new Map();
   const checkNew = (p, secName, input, ids) => {
     let next = highestQ(p) + 1;
     const lines = input.split('\n');
@@ -1238,6 +1234,15 @@ Write each as under @facts, but without a number or (${open[0].id}); it may end 
       if (!lines.includes(`ANSWER ${p}${n}:`)) die(`${p}${n} has no 'ANSWER ${p}${n}:' line`);
       ids.push(n);
       next = n + 1;
+      const old = asksAgain(line);
+      if (!old) {
+        if (/^[^:]*\(replaces/.test(line)) die(`${p}${n}: '(replaces Q4)' must end the title and name one question, got: ${line}`);
+        continue;
+      }
+      if (questionLine(old[0], old.slice(1)) === '') die(`${p}${n} replaces ${old}, which is not in ${path.basename(qfile(old[0]))}`);
+      if (closed(old[0], old.slice(1))) die(`${p}${n} replaces ${old}, which is already closed`);
+      if (again.has(old)) die(`${old} is replaced twice`);
+      again.set(old, `${p}${n}`);
     }
     if (ids.length === 0) die(`@${secName} holds no '❓ **${p}<n>**' question`);
   };
@@ -1291,6 +1296,10 @@ Write each as under @facts, but without a number or (${open[0].id}); it may end 
     const [p, n] = [m[1][0], m[1].slice(1)];
     if (p === 'F' && factLine(n) === '') die(`@replies names ${m[1]}, which is not in facts.md`);
     if (p !== 'F' && questionLine(p, n) === '') die(`@replies names ${m[1]}, which is not in ${path.basename(qfile(p))}`);
+    if (p !== 'F' && ownAnswer(p, n) && !closed(p, n) && !facts.includes(`(${m[1]})`) && !again.has(m[1])
+        && !oosQs.includes(m[1]) && !pmLines.some((x) => x.id === m[1])) {
+      die(`@replies answers ${m[1]}, but nothing in this call closes it. Add a fact ending in (${m[1]}) for what the user decided, or ask it again as a new question with a title ending in (replaces ${m[1]})`);
+    }
     replies.push([m[1], m[2]]);
   }
 
@@ -1327,7 +1336,7 @@ Write each as under @facts, but without a number or (${open[0].id}); it may end 
     touched.add(oosFile);
   }
 
-  // After the facts and @oos, which decide whether a question is still open.
+  // After the facts, which decide whether a corrected fact is still live.
   const reopened = [];
   for (const id of new Set(replies.map(([x]) => x))) {
     const [p, n] = [id[0], id.slice(1)];
@@ -1341,12 +1350,10 @@ Write each as under @facts, but without a number or (${open[0].id}); it may end 
         said = wrong;
         if (live) { reopenFact(id); reopened.push(id); }
       }
-    } else if (!closed(p, n)) {
-      said = reopen(p, n);
-      if (said) reopened.push(id);
-    }
+    } else said = ownAnswer(p, n);
     const lines = [...(said ? [`ASKED ${id}: ${said}`] : []),
       ...replies.filter(([x]) => x === id).map(([, text]) => `REPLY ${id}: ${text}`)];
+    if (again.has(id)) lines[lines.length - 1] += ` Asked again as ${again.get(id)}.`;
     append(repliesFile, `${read(repliesFile) === '' ? '' : '\n'}${lines.join('\n')}\n`);
     touched.add(repliesFile);
   }
@@ -1359,7 +1366,8 @@ Write each as under @facts, but without a number or (${open[0].id}); it may end 
   if (clean) summary += ' No problems found, noted in verify.md.';
   for (const [old] of replaces) summary += ` Struck F${old}.`;
   if (replies.length) summary += ` Replied on ${[...new Set(replies.map(([id]) => id))].join(', ')}.`;
-  if (reopened.length) summary += ` Reopened ${reopened.join(', ')}.`;
+  for (const [old, id] of again) summary += ` ${old} asked again as ${id}.`;
+  if (reopened.length) summary += ` ${reopened.join(', ')} back to confirm.`;
   for (const n of oosFacts) summary += ` F${n} out of scope.`;
   for (const x of oosQs) summary += ` ${x} out of scope.`;
   for (const { id } of pmLines) summary += ` ${id} waiting on PM.`;

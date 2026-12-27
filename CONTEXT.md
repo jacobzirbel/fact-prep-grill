@@ -26,7 +26,7 @@ The fact a recommendation would become, written along with the question when no 
 _Avoid_: Provisional fact
 
 **Reply**:
-The model's answer to something the user asked in a comment, a correction or an answer. Kept apart from the facts, for the user alone. A question whose answer only asked something is open again after its reply, and a fact whose correction only asked something is unconfirmed again.
+The model's answer to something the user asked in a comment, a correction or an answer. Kept apart from the facts, for the user alone. A question whose answer only asked something is closed and asked again under a new number; a fact whose correction only asked something is unconfirmed again.
 _Avoid_: Response, message
 
 **Working folder**:

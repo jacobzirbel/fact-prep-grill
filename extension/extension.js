@@ -1,7 +1,7 @@
 // @ts-check
-// Prep: Review topic. One panel, one item on screen at a time: a Facts tab
-// and a Questions tab, each walking the latest batch plus anything still
-// pending. The status bar shows the topic's status line from `prep.js --peek`.
+// Prep: Review topic. One panel with three tabs: Replies lists the model's
+// answers to what you asked; Facts and Questions show one item at a time, each
+// walking the latest batch plus anything still pending. The status bar shows the topic's status line from `prep.js --peek`.
 const vscode = require('vscode');
 const path = require('path');
 const crypto = require('crypto');
@@ -16,7 +16,7 @@ let panel;
 let dir;                      // the topic folder the panel shows
 /** @type {Topic | undefined} */
 let topic;
-let tab = 'facts';            // 'facts' | 'questions'
+let tab = '';                 // 'replies' | 'facts' | 'questions', or '' until the topic has loaded
 /** @type {{ facts: string | null, questions: string | null }} */
 const pos = { facts: null, questions: null }; // the item on screen, by id
 let generation = 0;           // only the newest refresh may land
@@ -83,7 +83,12 @@ async function refresh() {
   const gen = ++generation;
   const t = await prep.load(d);
   if (gen !== generation) return; // a newer refresh started meanwhile
-  if (d === dir) topic = t;
+  if (d === dir) {
+    // New replies come first, unless you are still working through this tab.
+    const more = topic?.dir === d && unread(t).length > unread(topic).length;
+    if (!tab || (more && !list(tab).some((x) => pending(tab, x)))) tab = unread(t).length ? 'replies' : tab || 'facts';
+    topic = t;
+  }
   if (t.peek.ok) {
     bar.text = `$(checklist) ${path.basename(d)}: ${t.peek.status || 'nothing yet'}`;
     bar.tooltip = 'Prep: Review topic';
@@ -100,7 +105,7 @@ async function review() {
   let d = topicInView() || (panel?.active ? dir : null);
   if (!d) d = await pick();
   if (!d) return;
-  if (d !== dir) { dir = d; tab = 'facts'; pos.facts = pos.questions = null; }
+  if (d !== dir) { dir = d; tab = ''; pos.facts = pos.questions = null; }
   if (!panel) {
     panel = vscode.window.createWebviewPanel('factPrep', 'Prep', vscode.ViewColumn.Active,
       { enableScripts: true, retainContextWhenHidden: true });
@@ -143,24 +148,27 @@ const factPending = (f) => !!peekOk()?.unconfirmed.includes(f.id);
 const questionPending = (q) => !!peekOk()?.open.includes(q.id) && !q.answer.length;
 const pending = (t, item) => (t === 'facts' ? factPending(item) : questionPending(item));
 
-/** Live facts: the latest batch, and pending or replied-to ones from earlier batches. */
+/** The replies the user hasn't marked as read. */
+const unread = (t) => (t ? t.replies.filter((r) => !r.read) : []);
+
+/** Live facts: the latest batch, and pending ones from earlier batches. */
 function factList() {
   if (!topic) return [];
   const facts = [...topic.facts.values()].filter((f) => !f.dead);
   const latest = latestBatch(facts);
-  return facts.filter((f) => f.batch === latest || factPending(f) || f.notes.some((n) => n.kind === 'REPLY'));
+  return facts.filter((f) => f.batch === latest || factPending(f));
 }
 
-/** Questions (questions.md, grilling.md, then verify.md): the latest batch, and any still open, with PM or replied to. */
+/** Questions (questions.md, grilling.md, then verify.md): the latest batch, and any still open or with PM. */
 function questionList() {
   if (!topic) return [];
   const p = peekOk();
   const latest = latestBatch([...topic.questions.values()]);
   return [...topic.questions.values()].filter((q) =>
-    q.batch === latest || !!p?.open.includes(q.id) || !!p?.pm.includes(q.id) || q.notes.length > 0);
+    q.batch === latest || !!p?.open.includes(q.id) || !!p?.pm.includes(q.id));
 }
 
-const list = (t) => (t === 'facts' ? factList() : questionList());
+const list = (t) => (t === 'facts' ? factList() : t === 'questions' ? questionList() : []);
 
 /** Index of the item on screen; lands on the first pending item if it's gone. */
 function place(t) {
@@ -215,6 +223,7 @@ async function onMessage(msg) {
     // Before render(): it refills the boxes from the drafts the page still has.
     panel?.webview.postMessage({ type: 'saved', id: msg.id });
     applyLocally(msg);
+    if (msg.type === 'read') tab = factList().some(factPending) || !questionList().some(questionPending) ? 'facts' : 'questions';
     if (msg.type === 'confirm' || msg.type === 'correct' || msg.type === 'answer') advance(tab, msg.id);
   }
   render();
@@ -247,6 +256,9 @@ const idle = () => { panel?.webview.postMessage({ type: 'idle' }); };
 function write(msg) {
   if (!dir || !topic) return false;
   switch (msg.type) {
+    case 'read':
+      prep.markRead(dir, unread(topic).flatMap((r) => r.lines));
+      return true;
     case 'confirm':
       prep.tick(dir, msg.id);
       if (msg.comment.trim()) prep.addNote(dir, 'COMMENT', msg.id, msg.comment);
@@ -283,6 +295,9 @@ function applyLocally(msg) {
   const q = topic.questions.get(msg.id);
   const settled = () => { if (p) p.unconfirmed = p.unconfirmed.filter((x) => x !== msg.id); };
   switch (msg.type) {
+    case 'read':
+      for (const r of unread(topic)) r.read = true;
+      break;
     case 'confirm':
       if (f) {
         f.ticked = true;
@@ -345,11 +360,11 @@ function md(lines) {
   return list ? html + '</ul>' : html;
 }
 
-const NOTE_LABEL = { CORRECTION: 'Correction', COMMENT: 'Comment', ASKED: 'You asked', REPLY: '↳ Reply' };
+const NOTE_LABEL = { CORRECTION: 'Correction', COMMENT: 'Comment' };
 
 function notes(f) {
   if (!f.notes.length) return '';
-  const li = f.notes.map((x) => `<li${x.kind === 'REPLY' ? ' class="reply"' : ''}>${NOTE_LABEL[x.kind]}: ${inline(x.text)}`
+  const li = f.notes.map((x) => `<li>${NOTE_LABEL[x.kind]}: ${inline(x.text)}`
     + `${x.seen ? ' <span class="badge">seen</span>' : ''}</li>`);
   return `<ul class="notes">${li.join('')}</ul>`;
 }
@@ -459,9 +474,27 @@ function questionCard(q, i, n, left) {
       ${q.cause ? `<p class="cause">Why it was missed: ${esc(q.cause)}</p>` : ''}
       ${q.rec.length ? `<div class="rec">➡️ ${md(q.rec)}</div>` : ''}
       ${q.drafts.length ? `<div class="cause">Recorded if you accept every recommendation:<ul>${q.drafts.map((d) => `<li>${inline(d)}</li>`).join('')}</ul></div>` : ''}
-      ${notes(q)}
       ${answer}
     </div>`;
+}
+
+/** Every reply on one page: the new ones first, then those already read, newest first. */
+function repliesPage() {
+  const fresh = unread(topic);
+  const old = (topic?.replies || []).filter((r) => r.read).reverse();
+  if (!fresh.length && !old.length) return '<p class="empty">No replies yet. When you ask something in an answer, a comment or a correction, the reply shows here.</p>';
+  const card = (r) => {
+    const about = topic?.questions.get(r.id)?.title || topic?.facts.get(r.id)?.text.replace(GROUP, '') || '';
+    return `<div class="card reply">
+      <div class="id">${inline(r.id)} <span class="about">${inline(about)}</span></div>
+      ${r.asked ? `<p class="cause">You: ${inline(r.asked)}</p>` : ''}
+      ${r.text.map((x) => `<p>${inline(x)}</p>`).join('')}
+    </div>`;
+  };
+  return `
+    <div class="row main">${fresh.length ? `<button data-act="read">✓ Got it</button>` : '<span class="empty">No new replies.</span>'}</div>
+    ${fresh.map(card).join('')}
+    ${old.length ? `<h3>Earlier</h3><div class="old">${old.map(card).join('')}</div>` : ''}`;
 }
 
 function nav(i, n, left) {
@@ -484,6 +517,8 @@ function render() {
   if (!p.ok) {
     main = `<div class="error"><strong>prep.js --peek failed.</strong><pre>${esc(p.error)}</pre>
       Check the <code>factPrep.nodePath</code> and <code>factPrep.scriptPath</code> settings.</div>`;
+  } else if (tab === 'replies') {
+    main = repliesPage();
   } else if (tab === 'facts') {
     const i = place('facts');
     main = facts.length ? factCard(facts[i], i, facts.length, factsLeft) : '<p class="empty">No facts in the latest batch.</p>';
@@ -497,6 +532,7 @@ function render() {
   /** @type {Record<string, string>} */
   const regions = {
     tabs: `
+    <button class="${tab === 'replies' ? 'on' : 'secondary'}" data-act="tab" data-tab="replies">Replies (${unread(topic).length})</button>
     <button class="${tab === 'facts' ? 'on' : 'secondary'}" data-act="tab" data-tab="facts">Facts (${factsLeft})</button>
     <button class="${tab === 'questions' ? 'on' : 'secondary'}" data-act="tab" data-tab="questions">Questions (${questionsLeft})</button>`,
     status: p.ok ? esc(p.status || 'Nothing written for this topic yet.') : '',
@@ -534,7 +570,10 @@ function render() {
   .done { font-weight: normal; color: var(--vscode-testing-iconPassed, var(--vscode-descriptionForeground)); }
   .notes { margin: 0 0 8px; padding-left: 18px; color: var(--vscode-descriptionForeground); }
   .answer { margin-top: 8px; }
-  .reply { color: var(--vscode-foreground); }
+  .reply { margin-bottom: 8px; }
+  .reply p { margin: 6px 0 0; }
+  .about { font-weight: normal; color: var(--vscode-descriptionForeground); }
+  .old { opacity: 0.75; }
   .ref { border-bottom: 1px dotted currentColor; cursor: pointer; }
   #tip { position: fixed; z-index: 1; max-width: min(420px, calc(100vw - 24px)); max-height: 50vh; overflow: auto;
     box-sizing: border-box; padding: 8px 10px; white-space: pre-wrap; font-weight: normal; font-size: var(--vscode-font-size);
@@ -657,6 +696,7 @@ function render() {
     const id = b.dataset.id;
     const text = (field) => val(field).trim() ? val(field) : null;
     switch (b.dataset.act) {
+      case 'read': return { type: 'read' };
       case 'confirm': return { type: 'confirm', id, comment: val('comment') };
       case 'untick': return { type: 'untick', id };
       case 'comment': return text('comment') && { type: 'comment', id, text: val('comment') };
