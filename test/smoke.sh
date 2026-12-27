@@ -558,6 +558,23 @@ check "panel: a clean verify has no questions" 'open  | pm  | unconfirmed F1' "$
 check "a later verify can still ask" 'Batch 3: V1 appended. Open: V1. Unconfirmed: F1. Next: F2, Q1, G1, V2.' \
   "$(c <<< $'@verify\nV1 Stale?\nGap cause: code changed since\n-> Yes')"
 
+# A correction that only asks something: the reply hands the fact back, unticked.
+k() { "${cmd[@]}" "$@" "$tmp/plain/asks" 2>&1; }
+k > /dev/null <<< $'@facts\n- F1 One.\n- F2 Two.\n- F3 Three.'
+k --reply > /dev/null <<< $'F1-F3 ok\nF1 wrong: is it not two?\nF2 wrong: it is five, why two?'
+printf 'COMMENT F3 (seen): why?\nCORRECTION F3: it is four\n' >> "$tmp/plain/asks/facts.md"
+check "a reply to a correction" 'Batch 2: F4 appended. Struck F2. Replied on F1, F2, F3. Reopened F1. Open: none. Unconfirmed: F1, F4. Next: F5, Q1, G1, V1.
+To record:
+F3 CORRECTION: it is four' "$(k <<< $'@facts\n- F4 Five. (replaces F2)\n@replies\nF1 No, one.\nF2 A typo.\nF3 Because.')"
+check "only the correction that asked becomes a comment" '- [ ] **F1** One.
+COMMENT F1 (seen): is it not two?
+COMMENT F3 (seen): why?
+CORRECTION F2: it is five, why two?
+CORRECTION F3: it is four' "$(grep -E '\*\*F1|^C' "$tmp/plain/asks/facts.md" | sort)"
+check "what the corrections asked is in replies.md" 'ASKED F1: is it not two?
+ASKED F2: it is five, why two?
+ASKED F3: why?' "$(grep '^ASKED' "$tmp/plain/asks/replies.md")"
+
 # Draft facts: accepting every recommendation records them without a model.
 d() { "${cmd[@]}" "$@" "$tmp/plain/draft" 2>&1 || true; }
 start() { # a topic with two drafted questions

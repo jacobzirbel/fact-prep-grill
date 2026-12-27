@@ -24,10 +24,12 @@ echo "Raise the upload retry limit. See docs/uploads.md" | claude-fact-prep topi
 ```
 
 The model writes facts and questions, and the command waits. A fact it looked up cites its source;
-one without a source is for you to check. Nothing counts as settled until you tick it. Fact-prep
-doesn't ask how to build anything; design choices come up in grilling. Read and answer in the Prep panel,
-then press Enter in the terminal: your answers go to the same session, which still has its context
-and its cache. When there is nothing new to send, it says what is open and costs nothing.
+one without a source is for you to check. Nothing counts as settled until you tick it. The questions
+include how the new thing should behave, such as "How does the modal close?", with what the model would
+assume as the recommendation, so you can correct it before a bigger model builds on it. Fact-prep
+doesn't ask how to build anything; design choices come up in grilling. Read and answer in the Prep
+panel, then press Enter in the terminal: your answers go to the same session, which still has its
+context and its cache. When there is nothing new to send, it says what is open and costs nothing.
 
 In grilling, when the model would have no more questions if you accepted every recommendation, it also drafts the
 fact each one would become, shown under its question. Accept them all and press Enter: the drafts
@@ -244,8 +246,8 @@ G and V questions work like Q. Lines that don't start with a number go to the mo
 - `CORRECTION F5: <text>` in `facts.md`, for a fact that's wrong
 - `COMMENT F5: <text>` in `facts.md`, on a ticked fact
 
-If a comment or an answer asks something, the model answers in `replies.md`, not in `facts.md`,
-which later sessions read:
+If a comment, a correction or an answer asks something, the model answers in `replies.md`, not in
+`facts.md`, which later sessions read:
 
 ```
 ASKED Q6: is a cap per user normal?
@@ -254,7 +256,8 @@ REPLY Q6: Yes, most services do it that way.
 
 The panel shows the reply under its fact or question. If your answer decided something too, that
 part becomes a fact. If it only asked, the question reopens with an empty `ANSWER` line, so you can
-answer it after reading the reply. `REPLY` lines from before `replies.md` stay in `facts.md`.
+answer it after reading the reply. If a correction only asked, the fact is yours to confirm again: it is
+unticked, and the correction becomes a comment. `REPLY` lines from before `replies.md` stay in `facts.md`.
 
 Then press Enter where `claude-fact-prep` waits, or in a session of your own tell the model you answered. `prep.js` lists what isn't recorded yet under
 `To record:`.

@@ -26,7 +26,7 @@ The fact a recommendation would become, written along with the question when no 
 _Avoid_: Provisional fact
 
 **Reply**:
-The model's answer to something the user asked in a comment or an answer. Kept apart from the facts, for the user alone. A question whose answer only asked something is open again after its reply.
+The model's answer to something the user asked in a comment, a correction or an answer. Kept apart from the facts, for the user alone. A question whose answer only asked something is open again after its reply, and a fact whose correction only asked something is unconfirmed again.
 _Avoid_: Response, message
 
 **Working folder**:
@@ -46,7 +46,7 @@ One of the three phases a topic goes through: fact-prep, grilling, verify. Only 
 _Avoid_: Step, phase
 
 **Fact-prep**:
-The stage that reads the code and lays out the first facts, each for the user to confirm. It asks only what the user knows and the code can't show, never how to build something.
+The stage that reads the code and lays out the first facts, each for the user to confirm. It asks only what the code can't show: what the user knows and how the result should behave, never how to build it.
 
 **Grilling**:
 The stage that questions the user about gaps in the facts and about how to build the topic, working from the facts rather than the code. Design starts here.

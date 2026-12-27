@@ -5,7 +5,7 @@ description: Build facts.md and questions.md for a topic, before grilling.
 
 # Fact prep
 
-Lay out what is true about a topic and ask what only the user knows. Leave every design choice open. The user reads every line you write and confirms each fact, so keep chat to what Chat allows.
+Lay out what is true about a topic, and ask what only the user knows and how the result should behave. Leave open how to build it. The user reads every line you write and confirms each fact, so keep chat to what Chat allows.
 
 Use the topic folder you were given. If you have none, pick a short name and say which folder you made. Read its `context.md` and `facts.md` first, if they exist.
 
@@ -37,6 +37,10 @@ B) Also those cut off by a lost connection
 Q2 Which retry cap is right?
 The ticket says 5, docs/uploads.md says 3.
 -> none
+Q3 When does the user see an error?
+A) Only after the last retry fails
+B) After each failed try
+-> A, because a retry that works needs no message.
 EOF
 ```
 
@@ -54,9 +58,12 @@ One line each, specific, and could be proven wrong. State each fact once.
 
 ### Questions
 
-Ask only what the user knows and neither the context nor the code can tell you: what they mean, what is included, which of two conflicting sources is right, a constraint nobody wrote down. If one answer is likely, write it as a fact without a source instead; the user confirms or corrects it. No questions at all is fine.
+Ask only what neither the context nor the code can tell you:
 
-How to build it is a design choice: structure, layers, libraries, where something should live, how it should behave when nobody has said. Leave those out, even when the context lists them as open or you can't tell. If the user asks you for one, record `Design choice, left open. (Q4)` under a question, or say so under `@replies` for a fact. When the user states a design decision themselves, record it as a fact.
+- **What the user knows:** what they mean, what is included, which of two conflicting sources is right, a constraint nobody wrote down. If one answer is likely, write it as a fact without a source instead; the user confirms or corrects it.
+- **Expected behaviour:** how the new or changed thing behaves where the context doesn't say, as in Q3. A later model would assume an answer silently; asked now, the user can correct it early. If the context says "add a modal", ask `How does the modal close?`, with the options and the one you would assume as the recommendation. Go through how it opens and closes, what each action does, who can use it, and what happens when it is empty, loading, failing or at a limit. Recommend what similar code does, if there is any. Ask about what the user would notice and might want otherwise, even when one answer is likely; skip what could hardly be different.
+
+How to build it is a design choice: structure, layers, libraries, where something should live. How it behaves is not: ask that, as expected behaviour. Leave design choices out, even when the context lists them as open or you can't tell. If the user asks you for one, say under `@replies` that it is a design choice, left for grilling; never as a fact. When the user states a design decision themselves, record it as a fact.
 
 A question is a `Q<n> <title>` line, body lines (`A)`, `B)` for options the user must weigh), then one `-> ` line. Recommend when you can, so "yes" is a full answer. Write `-> none` when you can't honestly: too little to go on, options equally good, or it's the user's preference.
 

@@ -69,6 +69,8 @@
 //     Only the user reads replies.md; facts.md is for later sessions
 //   - reopens a question that got a reply but no fact: what the user wrote moves
 //     to that ASKED line, and "ANSWER Qn:" is empty again. A PM's answer stays
+//   - does the same for a fact whose correction got a reply but no new fact: the
+//     correction becomes a seen comment, and the fact is unticked
 //   - logs each @pm question to pm-questions.md as
 //     "#<topic> Qn <title> [<recommendation>]", copied from its file
 //   - for an @oos fact number, marks the fact "(out of scope)" and logs its
@@ -752,6 +754,20 @@ Write each as under @facts, but without a number or (${open[0].id}); it may end 
     return found.length ? found[found.length - 1].slice(pre.length).trim() : '';
   }
 
+  /** What the corrections on a fact say, on one line, or ''. */
+  function correctionOf(id) {
+    const pre = `CORRECTION ${id}:`;
+    return fileLines(factsFile).filter((l) => l.startsWith(pre)).map((l) => l.slice(pre.length).trim()).join(' ');
+  }
+
+  /** Hands a corrected fact back to the user: its corrections become seen comments, and it is unticked. */
+  function reopenFact(id) {
+    const pre = `CORRECTION ${id}:`;
+    rewrite(factsFile, (l) => (l.startsWith(pre) ? `COMMENT ${id} (seen):${l.slice(pre.length)}`
+      : l.startsWith(`- [x] **${id}** `) || l.startsWith(`- [X] **${id}** `) ? `- [ ]${l.slice(5)}` : l));
+    touched.add(factsFile);
+  }
+
   /**
    * Empties an open question's answer, so the user can answer again after
    * reading the reply. Returns what it said, on one line. '' when there is
@@ -921,7 +937,7 @@ Write each as under @facts, but without a number or (${open[0].id}); it may end 
       rules.push('ANSWER: a fact ending in its question, like "- F20 The cap is 5. (Q4)". If it also overrides a fact, end in both: (Q4) (replaces F12). If it makes another question pointless, add a fact saying why, ending in that question. If it asks you something, answer that under @replies as "Q4 <answer>", one line, in plain words, never as a fact. Add a fact only for what it decides; if it decides nothing, add none, and the question reopens for the user to answer.');
     }
     if (any(/\(there was no recommendation to accept\)$/)) rules.push('(there was no recommendation to accept): ask the user what they meant.');
-    if (any(/^F[0-9]+ CORRECTION: /)) rules.push("CORRECTION: a new fact with what the user wrote, ending in (replaces F12). Don't look it up, unless it asks for another look; then cite what you found before that, (src: file:lines) (replaces F12).");
+    if (any(/^F[0-9]+ CORRECTION: /)) rules.push("CORRECTION: a new fact with what the user wrote, ending in (replaces F12). Don't look it up, unless it asks for another look; then cite what you found before that, (src: file:lines) (replaces F12). If it asks you something, answer that under @replies as 'F12 <answer>', one line, in plain words, never as a fact. Add a fact only for what it corrects; if it corrects nothing, add none, and F12 goes back to the user to confirm.");
     if (any(/^F[0-9]+ COMMENT: /)) {
       rules.push('COMMENT: if it asks something or wants a response, answer under @replies as "F12 <answer>", one line, in plain words, never as a fact. Add a fact only if the comment settles or reveals something the work depends on. Otherwise nothing.');
     }
@@ -1316,8 +1332,16 @@ Write each as under @facts, but without a number or (${open[0].id}); it may end 
   for (const id of new Set(replies.map(([x]) => x))) {
     const [p, n] = [id[0], id.slice(1)];
     let said = '';
-    if (p === 'F') said = lastComment(id);
-    else if (!closed(p, n)) {
+    if (p === 'F') {
+      said = lastComment(id);
+      const live = scanFacts().live.has(id);
+      const wrong = live || replaces.some(([old]) => old === n) ? correctionOf(id) : '';
+      // A comment without a reply comes first, so a correction is never dropped for it.
+      if (wrong && (!said || fileLines(repliesFile).includes(`ASKED ${id}: ${said}`))) {
+        said = wrong;
+        if (live) { reopenFact(id); reopened.push(id); }
+      }
+    } else if (!closed(p, n)) {
       said = reopen(p, n);
       if (said) reopened.push(id);
     }
