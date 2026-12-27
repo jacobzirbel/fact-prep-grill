@@ -44,7 +44,9 @@
 // them under the question as "Draft fact: ...". Once the user has accepted every
 // recommendation, the next call turns the drafts into ticked facts by itself.
 // Any other answer, or any later write by the model, drops them. A call that
-// writes questions prints how to do this.
+// writes grilling questions prints how to do this.
+// A fact citing "(src: path:12)" or "(src: path:12-30)" is refused if that file
+// or line doesn't exist. Paths are relative to the folder the script runs in.
 // Status line and "To record:" name facts and questions by number only; the
 // model numbered them, so it doesn't need their text back.
 //
@@ -111,6 +113,7 @@
 // prints how to write such a reply.
 'use strict';
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const cp = require('child_process');
 
@@ -605,7 +608,8 @@ function main(argv) {
 
   /**
    * Tells the model how to draft, once its questions are written. The skills
-   * don't: reading this before asking made models ask less.
+   * don't: reading this before asking made models ask less. Only for grilling:
+   * fact-prep's model is cheap enough that the round this saves isn't worth it.
    */
   function offerDrafts() {
     const open = openQuestions();
@@ -904,10 +908,10 @@ Write each as under @facts, but without a number or (${open[0].id}); it may end 
     const any = (re) => lines.some((l) => re.test(l));
     const rules = [];
     if (any(/^[QGV][0-9]+ ANSWER: /)) {
-      rules.push('ANSWER: a fact ending in its question, like (Q4). If it also overrides a fact: (Q4) (replaces F12). If it makes another question pointless, add a fact saying why, ending in that question. If it asks you something, answer that under @replies as "Q4 <answer>", one line, in plain words, never as a fact. Add a fact only for what it decides; if it decides nothing, add none, and the question reopens for the user to answer.');
+      rules.push('ANSWER: a fact ending in its question, like "- F20 The cap is 5. (Q4)". If it also overrides a fact, end in both: (Q4) (replaces F12). If it makes another question pointless, add a fact saying why, ending in that question. If it asks you something, answer that under @replies as "Q4 <answer>", one line, in plain words, never as a fact. Add a fact only for what it decides; if it decides nothing, add none, and the question reopens for the user to answer.');
     }
     if (any(/\(there was no recommendation to accept\)$/)) rules.push('(there was no recommendation to accept): ask the user what they meant.');
-    if (any(/^F[0-9]+ CORRECTION: /)) rules.push("CORRECTION: a new fact with what the user wrote, ending in (replaces F12). Don't look it up, unless it asks for another look.");
+    if (any(/^F[0-9]+ CORRECTION: /)) rules.push("CORRECTION: a new fact with what the user wrote, ending in (replaces F12). Don't look it up, unless it asks for another look; then cite what you found before that, (src: file:lines) (replaces F12).");
     if (any(/^F[0-9]+ COMMENT: /)) {
       rules.push('COMMENT: if it asks something or wants a response, answer under @replies as "F12 <answer>", one line, in plain words, never as a fact. Add a fact only if the comment settles or reveals something the work depends on. Otherwise nothing.');
     }
@@ -1091,7 +1095,7 @@ Write each as under @facts, but without a number or (${open[0].id}); it may end 
         else given.push([p, n, rest]);
       }
     }
-    if (errors.length) die(`nothing written; fix these and send the reply again:\n${errors.join('\n')}\n\n${FORMAT}`);
+    if (errors.length) die(`nothing written; fix these and send the reply again:\n${errors.join('\n')}\n\n${FORMAT}Show the user this message and wait for their corrected reply.`);
 
     for (const n of ticks) rewrite(factsFile, (l) => l.replace(new RegExp(`^- \\[ \\] (\\*\\*F${n}\\*\\* )`), '- [x] $1'));
     for (const [id, kind, note] of notes) addNote(id, kind, note);
@@ -1142,6 +1146,22 @@ Write each as under @facts, but without a number or (${open[0].id}); it may end 
   const SECTIONS = { Q: 'questions', G: 'grill', V: 'verify' };
   for (const p of KINDS) if (asked[p]) asked[p] = render(p, SECTIONS[p], highestQ(p) + 1, asked[p]);
 
+  /** Refuses a fact citing a file or line that isn't there. Sources in any other form are left alone. */
+  const checkSources = (n, text) => {
+    for (const [, list] of text.matchAll(/\(src: ([^()]*)\)/g)) {
+      for (const source of list.split(/[,;]/)) {
+        const m = /^((?:[A-Za-z]:)?[^\s:]*[./\\][^\s:]*):([0-9]+)(?:-([0-9]+))?$/.exec(source.replace(/`/g, '').trim());
+        if (!m) continue;
+        const file = path.resolve(m[1].replace(/^~(?=[/\\])/, os.homedir()));
+        if (!isFile(file)) die(`F${n} cites ${m[1]}, which is not a file; give its path from ${process.cwd()}`);
+        const count = linesOf(read(file)).length;
+        const from = Number(m[2]);
+        const to = Number(m[3] || m[2]);
+        if (from < 1 || to < from || to > count) die(`F${n} cites ${m[1]}:${m[2]}${m[3] ? `-${m[3]}` : ''}, but the file has ${count} lines; cite the lines that show the fact`);
+      }
+    }
+  };
+
   const seenFacts = new Set();
   for (const l of fileLines(factsFile)) {
     if (/^- \[[ xX]\] \*\*F[0-9]+\*\* /.test(l)) {
@@ -1165,6 +1185,7 @@ Write each as under @facts, but without a number or (${open[0].id}); it may end 
       }
       if (seenFacts.has(text)) die(`F${n} repeats an existing fact word for word: ${text}`);
       seenFacts.add(text);
+      checkSources(n, text);
       const rep = /\(replaces F([0-9]+)\)$/.exec(line);
       const rest = rep ? text.slice(0, text.length - rep[0].length) : text;
       if (rest.includes('(replaces')) die(`F${n}: '(replaces Fn)' must end the line, once per fact, got: ${line}`);
@@ -1314,7 +1335,7 @@ Write each as under @facts, but without a number or (${open[0].id}); it may end 
   if (status) summary += ` ${status}`;
   print(summary);
   pending('', false);
-  if ((asked.Q || asked.G) && blank(sec.drafts)) offerDrafts();
+  if (asked.G && blank(sec.drafts)) offerDrafts();
   finish();
   commit(`#${topic} ${written}`);
 }

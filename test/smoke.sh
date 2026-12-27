@@ -60,8 +60,7 @@ Q1 First question?
 -> Yes
 EOF
 )
-check "batch 1" "Batch 1: F1–F2, Q1 appended. Open: Q1. Unconfirmed: F1–F2. Next: F3, Q2, G1, V1.
-$(offer Q1)" "$out"
+check "batch 1" "Batch 1: F1–F2, Q1 appended. Open: Q1. Unconfirmed: F1–F2. Next: F3, Q2, G1, V1." "$out"
 
 # 2. The user ticks F1, answers Q1, corrects F2, comments on F1.
 sub 's/^- \[ \] \*\*F1\*\*/- [x] **F1**/' .prep/T1/facts.md
@@ -197,7 +196,8 @@ refused2 "reply refuses a bad item" "prep.js: nothing written; fix these and sen
 F9 is not in facts.md: F9 ok
 start a fact line with ok, wrong, note or oos: F2 per-user
 
-$("${cmd[@]}" --format)" $'F1 ok\nF9 ok\nF2 per-user' --reply
+$("${cmd[@]}" --format)
+Show the user this message and wait for their corrected reply." $'F1 ok\nF9 ok\nF2 per-user' --reply
 check "refused reply writes nothing" "$before" "$(cat .prep/T2/facts.md .prep/T2/questions.md)"
 out=$(prep2 --reply <<'EOF'
 F1-F2 ok
@@ -223,7 +223,8 @@ COMMENT F1 (seen): also on Tuesdays' "$(grep -E '^(- |COMMENT|CORRECTION)' .prep
 refused2 "reply refuses a filled answer" "prep.js: nothing written; fix these and send the reply again:
 Q2 already has an answer in questions.md; change it there: Q2 blue
 
-$("${cmd[@]}" --format)" 'Q2 blue' --reply
+$("${cmd[@]}" --format)
+Show the user this message and wait for their corrected reply." 'Q2 blue' --reply
 
 # 11. Git: commits are marked, off by default, and .prep/no-commit stops them.
 check "reply commit" 'prep: #T2 Reply: ticked F1–F2; corrections on F3; comments on F1; answers to Q2.' "$(git log -1 --format=%s)"
@@ -453,8 +454,7 @@ Q1 Who decides?
 Dark mode
 EOF
 )
-check "topic outside .prep, with a space" "Batch 1: F1, Q1 appended. out-of-scope.md appended. Open: Q1. Unconfirmed: F1. Next: F2, Q2, G1, V1.
-$(offer Q1)" "$out"
+check "topic outside .prep, with a space" "Batch 1: F1, Q1 appended. out-of-scope.md appended. Open: Q1. Unconfirmed: F1. Next: F2, Q2, G1, V1." "$out"
 topic 'My topic' > /dev/null <<< $'@oos\nF1'
 check "out-of-scope.md is in the topic" '#My topic Dark mode
 #My topic F1 One.' "$(cat "$tmp/plain/My topic/out-of-scope.md")"
@@ -612,10 +612,24 @@ check "drafts must cover every question" 'prep.js: @drafts must cover every open
 check "no draft without a recommendation" 'prep.js: G3 has no recommendation to accept, so its answer needs you; leave out @drafts' "$(d <<< $'@grill\nG3 Which?\n-> none\n@drafts\nG1 One.\nG2 Two.')"
 check "a refused draft writes nothing" 0 "$(grep -c 'G3' "$tmp/plain/draft/grilling.md" || true)"
 check "drafts are for Q and G" "prep.js: an @drafts line is 'G3 <fact>', for a Q or G question, got: V1 x" "$(d <<< $'@drafts\nV1 x')"
+check "no offer to draft for fact-prep" '' "$(rm -rf "$tmp/plain/draft"; d <<< $'@questions\nQ1 Which?\n-> Five' | grep '@drafts' || true)"
 start > /dev/null
 check "no offer to draft when a question has no recommendation" '' "$(d <<< $'@grill\nG3 Which?\n-> none' | grep '@drafts' || true)"
 start > /dev/null; d <<< $'@facts\n- F2 New.' > /dev/null
 check "a later write drops the drafts" 0 "$(grep -c '^Draft fact' "$tmp/plain/draft/grilling.md" || true)"
+
+# A cited file and its lines must exist; other kinds of source are left alone.
+c() { (cd "$tmp/plain" && "${real[@]}" cite 2>&1 <<< "@facts
+- F$1" || true) | head -1; }
+printf 'one\ntwo\nthree\n' > "$tmp/plain/code.ts"
+check "a cited file must exist" "prep.js: F1 cites gone.ts, which is not a file; give its path from $(cd "$tmp/plain" && pwd -P)" "$(c '1 A. (src: gone.ts:1)')"
+check "cited lines must exist" 'prep.js: F1 cites code.ts:2-4, but the file has 3 lines; cite the lines that show the fact' "$(c '1 A. (src: code.ts:2-4)')"
+check "a bad citation writes nothing" no "$([[ -e $tmp/plain/cite/facts.md ]] && echo yes || echo no)"
+n=0
+for src in 'code.ts:3' "$(cd "$tmp/plain" && pwd -P)/code.ts:1-3, code.ts:2, 3" 'grep retry, backoff in src/' 'https://example.com:443/x' 'Dana, 10:30' 'notes.txt'; do
+  n=$((n + 1))
+  check "a good source: $src" "Batch $n: F$n appended." "$(c "$n Fact $n. (src: $src)" | grep -oE '^Batch [0-9]+: F[0-9]+ appended\.' || true)"
+done
 
 # The rules for recording: only for what came up, and never for --peek.
 rules() { "${real[@]}" "$@" "$tmp/plain/draft" | sed -n '/^How to record:$/,$p' | grep -oE '^(How to record:|- [^:]*:)'; }

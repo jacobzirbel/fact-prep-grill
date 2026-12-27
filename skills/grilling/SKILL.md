@@ -23,7 +23,7 @@ If the folder has no facts.md, start from its `context.md`, the conversation and
 
 Run the script with `< /dev/null` and record its `To record:` in your first call. Read facts.md and the topic's `out-of-scope.md`, so you don't grill what the user ruled out. When a fact citing `(Qn)` or `(Gn)` is unclear, or an earlier session left a question open, read just that question. Skip any preamble.
 
-A weaker model prepared facts.md, and the user reviewed it. Treat it as a draft with gaps: branches it never opened, assumptions it never listed, findings that rest on a shallow read. Finding those gaps is your first job. Fact-prep asks nothing about how to build it, so every design choice the facts don't settle is yours to raise. A fact starting with `Assumed:` was never looked up. The facts themselves change only through the user; if you doubt one, ask about it, citing its number.
+The user confirmed every ticked fact in facts.md, so build on them. What can be missing is what nobody wrote down: a branch never opened, a case no fact covers. Finding those gaps is your first job. Fact-prep asks nothing about how to build it, so every design choice the facts don't settle is yours to raise, including one recorded as left open. The facts change only through the user; if you doubt one, or it is unticked and a decision rests on it, ask about it, citing its number.
 
 ## Rounds
 
@@ -62,7 +62,7 @@ Number new items from the `Next:` in the script's last output; grilling question
 Read the user's answers from the script, never from the files:
 
 - They answered in the files, or say "done": run the script with `< /dev/null`.
-- They answered in chat: pass their message as is, with `--reply` before the topic folder and their message in the heredoc. If it refuses, show the user its message and wait. If they ask how to answer, run the script with `--format` alone and show its output.
+- They answered in chat: pass their message as is, with `--reply` before the topic folder and their message in the heredoc.
 
 The script handles `pm` and `oos` answers itself. Record everything under `To record:` in your next call, the way the script says below it. When a correction asks for another look, send a sub-agent, as under Rounds.
 
@@ -78,18 +78,6 @@ The user reads the files, so never summarise what is in them: not what you read,
 
 ## Done
 
-The session is done when the frontier is empty: every branch visited, nothing silently assumed, and the script prints `Open: none` with no `Unconfirmed:` (questions waiting on PM may remain). Act on the results only after the user confirms you have reached a shared understanding.
+The session is done when the frontier is empty: every branch visited, nothing silently assumed, and the script prints `Open: none` with no `Unconfirmed:` (questions waiting on PM may remain). Unless a command started you (`Headless run`), ask the user whether you have reached a shared understanding, and act on the results only once they confirm.
 
 When wayfinder resolves a ticket, its `## Answer` is the decision in a line or two plus a link to the topic's `facts.md`. Don't copy facts.md into the ticket.
-
-## Headless runs
-
-When the prompt says `Headless run`, a command started you and nobody can answer in chat:
-
-- Return the structured result instead of a message: `more_questions` is point 2 above, `warnings` is point 3. An empty list means there is nothing beyond the files.
-- Never ask anything outside the files. A question for the user goes through the script; what you would ask them in chat about an answer is a warning.
-- Don't ask whether you have reached a shared understanding or whether to move on. The user decides that with the command.
-- Use Bash only to run the script, as a call of its own. Read and search with Read, Grep and Glob, never with `ls`, `cat`, `find` or other shell commands, which may be refused.
-- A refusal covers that one command, even when it says Bash was denied. The script is always allowed, so run it and finish the round. Don't look for a way around the refusal; if the action would have settled something, ask it as a question.
-- Leave files starting with a dot alone; the command keeps its own notes there.
-- The Sonnet lookup is the `lookup` agent; no other agent is available.

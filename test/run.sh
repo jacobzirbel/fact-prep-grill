@@ -38,6 +38,7 @@ missing='claude is not on the PATH'
 # ── No claude ────────────────────────────────────────────────────────────────
 has "unknown flag" $'unknown flag --verify\nusage: claude-fact-prep [folder]' "$(prep t --verify)"
 has "--model without a name" '--model needs a name' "$(prep t --model)"
+has "--effort with a wrong level" '--effort needs one of: low, medium, high, xhigh, max' "$(prep t --effort huge)"
 has "--fresh with --resume" 'pick one' "$(prep t --fresh --resume)"
 has "two folders" 'one topic folder at a time' "$(prep a b)"
 has "help" 'exit 0' "$(prep --help)"
@@ -175,7 +176,7 @@ tool('3', 'Bash', { command: "node $repo/skills/fact-prep/prep.js /x <<'EOF'\n@f
 tool('4', 'StructuredOutput', {});
 require('child_process').execFileSync(process.execPath, ['$repo/skills/fact-prep/prep.js', '$tmp/new'], { input: '@facts\n- F1 One.\n@questions\nQ1 Why?\n-> none\n' });
 result(0.02, { permission_denials: [{ tool_name: 'Bash', tool_use_id: '2', tool_input: { command: 'touch x' } }],
-  structured_output: { more_questions: true, warnings: [{ kind: 'contradiction', text: 'Q1 and Q2 disagree.' }] } });
+  structured_output: { warnings: [{ kind: 'contradiction', text: 'Q1 and Q2 disagree.' }] } });
 EOF
 mkdir new/below
 for d in new new/below; do
@@ -185,7 +186,7 @@ done
 check "and claude isn't called" no "$([[ -e call.json ]] && echo yes || echo no)"
 rmdir new/below
 echo 'Terms: docs/GLOSSARY.md' > prep-context.md
-check "a first round" "Fact-prep, sonnet, new session
+check "a first round" "Fact-prep, sonnet, high effort, new session
 Working folder: $tmp"'
   prep.js status
   Read src/a.ts:10
@@ -195,10 +196,12 @@ Working folder: $tmp"'
 
 Warning (contradiction): Q1 and Q2 disagree.
 Open: Q1. Unconfirmed: F1.
-If you accept every recommendation: more questions would follow.
 Estimated cost: $0.020 this round, $0.020 for the topic
 exit 0' "$(prep new)"
 has "prompt: skill and mode" '/fact-prep:fact-prep Headless run.' "$(call c.prompt)"
+has "prompt: the headless rules" 'Nobody can answer in chat' "$(call c.prompt)"
+check "effort: fact-prep's default" high "$(call "at('--effort')")"
+check "fact-prep isn't asked about more questions" '["warnings"]' "$(call "JSON.stringify(JSON.parse(at('--json-schema')).required)")"
 has "prompt: shared context" "Before anything else, read $tmp/prep-context.md. Its paths are relative to $tmp." "$(call c.prompt)"
 has "prompt: topic folder" "Topic folder: $tmp/new" "$(call c.prompt)"
 check "settings: only deny rules and sign-in carry over" '{"disableBundledSkills":true,"env":{"A":"1"},"permissions":{"deny":["Read(~/.ssh/**)"]}}' "$(call 'JSON.stringify(c.settings)')"
@@ -219,7 +222,7 @@ fs.appendFileSync('$tmp/new/facts.md', 'CORRECTION F1: typed meanwhile\n');
 result(0.03, { structured_output: { more_questions: false, warnings: [{ kind: 'unplaced', text: 'Q1 has no recommendation to accept.' }] } });
 EOF
 out=$(prep new)
-has "a second fact-prep round resumes the session" 'Fact-prep, sonnet, resumed session' "$out"
+has "a second fact-prep round resumes the session" 'Fact-prep, sonnet, high effort, resumed session' "$out"
 check "the working folder is printed once" 0 "$(grep -c '^Working folder' <<< "$out")"
 check "a resumed session isn't told again" 'false' "$(call "c.prompt.includes('prep-context.md')")"
 check "the same session" "$id" "$(call "at('--resume')")"
@@ -246,6 +249,8 @@ has "a failed run exits 1" 'exit 1' "$out"
 has "a new grilling session is told too" "read $tmp/prep-context.md" "$(call c.prompt)"
 rm prep-context.md
 id=$(state new s.sessions.grilling.id)
+check "effort: grilling leaves it to claude" false "$(call "c.a.includes('--effort')")"
+check "grilling is asked about more questions" '["more_questions","warnings"]' "$(call "JSON.stringify(JSON.parse(at('--json-schema')).required)")"
 check "tools: grilling" 'Read,Grep,Glob,Bash,Skill,Task' "$(call "at('--tools')")"
 echo "result(0.08)" > play.js
 out=$(prep new)
@@ -260,7 +265,8 @@ has "a missing session says so" "can't be resumed" "$out"
 has "a missing session points to --fresh" '--fresh' "$out"
 check "a missing session isn't an interruption" 'null' "$(state new s.round)"
 echo "result(0.01)" > play.js
-has "--fresh overrides resuming" 'Grilling, opus, new session' "$(prep new --fresh --docs)"
+has "--fresh overrides resuming" 'Grilling, opus, low effort, new session' "$(prep new --fresh --docs --effort low)"
+check "--effort is remembered" low "$(state new s.efforts.grilling)"
 has "--docs: the skill" '/grill-with-docs:grill-with-docs Headless run.' "$(call c.prompt)"
 has "--docs: edits allowed" 'Edit(**/CONTEXT.md)' "$(call "c.a.join(' ')")"
 echo "result(0.01, { structured_output: { more_questions: 'maybe' } })" > play.js
@@ -283,25 +289,23 @@ require('child_process').execFileSync(process.execPath, ['$repo/skills/fact-prep
 result(0.01, { structured_output: { more_questions: $2, warnings: [] } });
 EOF
 }
-play '@questions\nQ1 Who decides?\n-> Product\n@drafts\nQ1 Product decides.\n' false
-has "drafted: says no round is needed" 'no more questions. Your answers are then recorded without another model round.' "$(prep draft)"
-sub 's/^ANSWER Q1:$/ANSWER Q1: Product/' draft/questions.md
-cp -R draft draft2; rm call.json
-check "all accepted: finishes without claude" 'Every recommendation accepted: Q1 recorded as F1.
+play '@grill\nG1 Who decides?\n-> Product\n@drafts\nG1 Product decides.\n' false
+has "drafted: says no round is needed" 'no more questions. Your answers are then recorded without another model round.' "$(prep draft --grill)"
+sub 's/^ANSWER G1:$/ANSWER G1: Product/' draft/grilling.md
+rm call.json
+check "all accepted: finishes without claude" 'Every recommendation accepted: G1 recorded as F1.
 Open: none.
-Fact-prep has nothing left to ask. Next: claude-fact-prep --grill
-exit 0' "$(prep draft)"
+Grilling has nothing left to ask. Next: run the verify skill in a new Opus session.
+exit 0' "$(prep draft --grill)"
 check "claude was not called" no "$([[ -e call.json ]] && echo yes || echo no)"
-check "and the fact is written" '- [x] **F1** Product decides. (Q1)' "$(grep F1 draft/facts.md)"
-prep draft2 --grill > /dev/null
-check "--grill records them first" '- [x] **F1** Product decides. (Q1)' "$(grep F1 draft2/facts.md)"
+check "and the fact is written" '- [x] **F1** Product decides. (G1)' "$(grep F1 draft/facts.md)"
 rm -rf draft; mkdir draft; echo x > draft/context.md
-play '@questions\nQ1 Who decides?\n-> Product\n@drafts\nQ1 Product decides.\n' true
-prep draft > /dev/null
-check "drafts are dropped when more questions would follow" 0 "$(grep -c '^Draft fact' draft/questions.md)"
+play '@grill\nG1 Who decides?\n-> Product\n@drafts\nG1 Product decides.\n' true
+prep draft --grill > /dev/null
+check "drafts are dropped when more questions would follow" 0 "$(grep -c '^Draft fact' draft/grilling.md)"
 rm -rf draft; mkdir draft; echo x > draft/context.md
-play '@questions\nQ1 Who decides?\n-> Product\n' false
-has "no drafts: says a round is needed" 'Recording your answers still takes a model round.' "$(prep draft)"
+play '@grill\nG1 Who decides?\n-> Product\n' false
+has "no drafts: says a round is needed" 'Recording your answers still takes a model round.' "$(prep draft --grill)"
 
 # ── Answers changed during a round ───────────────────────────────────────────
 mkdir mid; script mid > /dev/null <<'EOF'
@@ -363,8 +367,8 @@ def read(fd):
 pty.spawn(sys.argv[2:], read)
 EOF
   out=$(PATH=$path "$py" waits.py 'echo "CORRECTION F1: two" >> wait/facts.md|true' "$node" "$repo/skills/fact-prep/prep-run.js" wait < /dev/null | tr -d '\r')
-  check "waits, sends the answer to the same session, waits again" 'Fact-prep, sonnet, new session
-Fact-prep, sonnet, resumed session
+  check "waits, sends the answer to the same session, waits again" 'Fact-prep, haiku, high effort, new session
+Fact-prep, haiku, high effort, resumed session
 Nothing new to send.
 Stopped. The same command goes on from here.' "$(grep -E '^(Fact-prep|Nothing new|Stopped)' <<< "$out")"
   check "one session throughout" "$(state wait "s.sessions['fact-prep'].id")" "$(call "at('--resume')")"

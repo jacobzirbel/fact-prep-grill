@@ -49,7 +49,7 @@ flow() { # fact-prep, an answer, then grilling and its resume
   ok "flow: facts and a question" test -s topic/facts.md -a -s topic/questions.md
   ok "flow: read a file outside the working folder" like 'Read .*flow-note\.txt' "$out"
   ok "flow: nothing refused" eval '! grep -q Refused <<< "$out"'
-  ok "flow: cost and more-questions lines" like 'Estimated cost: .* this round' "$out"
+  ok "flow: cost line" like 'Estimated cost: .* this round' "$out"
   s=$(state "$PWD/topic" 's.sessions["fact-prep"].id')
   sed -i.bak -E 's/^- \[ \]/- [x]/' topic/facts.md; sed -i.bak -E 's/^(ANSWER Q[0-9]+:)$/\1 the first option, or yes/' topic/questions.md; rm -f topic/*.bak
   out=$(prep topic); echo "$out"
@@ -70,19 +70,20 @@ flow() { # fact-prep, an answer, then grilling and its resume
   ok "flow: a grilling answer is recorded" grep -qE '\(G1\)' topic/facts.md
 }
 
-drafts() { # accepting every recommendation needs no second round
+drafts() { # in grilling, accepting every recommendation needs no second round
   project drafts
-  echo 'Its question has two options and a recommendation. Nothing else about this change is undecided.' >> topic/context.md
+  script topic > /dev/null <<< $'@facts\n- F1 The retry limit of upload() becomes 5.\n- F2 Users are told once all retries have failed, either in a toast or in the upload list; that choice is the only thing undecided.'
+  sed -i.bak 's/^- \[ \]/- [x]/' topic/facts.md; rm -f topic/*.bak
   local out cost
-  out=$(prep topic --model $model); echo "$out"; cat topic/questions.md
+  out=$(prep topic --grill --model $model); echo "$out"; cat topic/grilling.md
   ok "drafts: the round succeeds" like '^exit 0' "$out"
-  ok "drafts: the model drafted the facts" grep -q '^Draft fact: ' topic/questions.md
+  ok "drafts: the model drafted the facts" grep -q '^Draft fact: ' topic/grilling.md
   ok "drafts: the command says so" like 'without another model round' "$out"
   cost=$(state "$PWD/topic" s.cost)
-  sed -i.bak -E 's/^(ANSWER Q[0-9]+:)$/\1 yes/' topic/questions.md; rm -f topic/*.bak
+  sed -i.bak -E 's/^(ANSWER G[0-9]+:)$/\1 yes/' topic/grilling.md; rm -f topic/*.bak
   out=$(prep topic); echo "$out"
   ok "drafts: accepting records them" like '^Every recommendation accepted' "$out"
-  ok "drafts: as ticked facts" grep -qE '^- \[x\] .*\(Q1\)' topic/facts.md
+  ok "drafts: as ticked facts" grep -qE '^- \[x\] .*\(G1\)' topic/facts.md
   ok "drafts: for free" test "$cost" = "$(state "$PWD/topic" s.cost)"
 }
 

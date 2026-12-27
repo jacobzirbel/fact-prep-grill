@@ -2,7 +2,7 @@
 // prep-run.js: the `claude-fact-prep` command. Works out what a topic needs next, does
 // that, and waits for the user's answers.
 //
-//   claude-fact-prep [folder] [--grill] [--fresh | --resume] [--model <name>] [--docs]
+//   claude-fact-prep [folder] [--grill] [--fresh | --resume] [--model <name>] [--effort <level>] [--docs]
 //
 // This is a thin layer. prep.js, beside this file, is the one place that
 // decides what is open, unconfirmed or still to record; this file asks it with
@@ -25,6 +25,7 @@
 // <topic>/.prep-state.json, which only this file writes:
 //   stage     'fact-prep' or 'grilling'
 //   models    { <stage>: name }, when --model chose one
+//   efforts   { <stage>: level }, when --effort chose one
 //   sessions  { <stage>: { id, cost } }, cost being the session's total so far
 //   round     { stage, docs }, while a round is going or was interrupted
 //   sent      "To record:" lines the model has seen and left unrecorded
@@ -43,15 +44,19 @@ class Stop extends Error {
 const stop = (message, code) => { throw new Stop(message, code); };
 const say = (s) => process.stdout.write(`${s}\n`);
 
-const USAGE = `usage: claude-fact-prep [folder] [--grill] [--fresh | --resume] [--model <name>] [--docs]
-  folder          the topic folder; the current folder if left out
-  --grill         start grilling
-  --fresh         start a new session for this run
-  --resume        resume the stage's last session (the default), or stop if there is none
-  --model <name>  use this model for the stage, now and in later runs
-  --docs          let grilling also update CONTEXT.md and ADRs`;
+const USAGE = `usage: claude-fact-prep [folder] [--grill] [--fresh | --resume] [--model <name>] [--effort <level>] [--docs]
+  folder            the topic folder; the current folder if left out
+  --grill           start grilling
+  --fresh           start a new session for this run
+  --resume          resume the stage's last session (the default), or stop if there is none
+  --model <name>    use this model for the stage, now and in later runs
+  --effort <level>  low, medium, high, xhigh or max, for the stage, now and in later runs
+  --docs            let grilling also update CONTEXT.md and ADRs`;
 
-const MODELS = { 'fact-prep': 'sonnet', grilling: 'sonnet' };
+const MODELS = { 'fact-prep': 'haiku', grilling: 'sonnet' };
+// Haiku's own default, medium, is too low for fact-prep. '' leaves it to claude.
+const EFFORTS = { 'fact-prep': 'high', grilling: '' };
+const LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
 // As it was called, not where a symlink leads: the other skills sit beside that.
 const HERE = path.dirname(require.main === module ? path.resolve(process.argv[1]) : __filename);
 const SCRIPT = path.join(HERE, 'prep.js');
@@ -62,13 +67,16 @@ const slashes = (p) => p.replace(/\\/g, '/');
 // ── Arguments ────────────────────────────────────────────────────────────────
 
 function parseArgs(argv) {
-  const o = { folder: '', grill: false, fresh: false, resume: false, docs: false, model: '' };
+  const o = { folder: '', grill: false, fresh: false, resume: false, docs: false, model: '', effort: '' };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--help' || a === '-h') stop(USAGE, 0);
     if (a === '--model' || a.startsWith('--model=')) {
       o.model = a === '--model' ? argv[++i] || '' : a.slice('--model='.length);
       if (!o.model || o.model.startsWith('-')) stop(`--model needs a name\n${USAGE}`);
+    } else if (a === '--effort' || a.startsWith('--effort=')) {
+      o.effort = a === '--effort' ? argv[++i] || '' : a.slice('--effort='.length);
+      if (!LEVELS.includes(o.effort)) stop(`--effort needs one of: ${LEVELS.join(', ')}\n${USAGE}`);
     } else if (/^--(grill|fresh|resume|docs)$/.test(a)) o[a.slice(2)] = true;
     else if (a.startsWith('-')) stop(`unknown flag ${a}\n${USAGE}`);
     else if (o.folder) stop(`one topic folder at a time, got ${o.folder} and ${a}\n${USAGE}`);
@@ -98,7 +106,7 @@ function loadState(dir) {
   try {
     const s = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (s && typeof s === 'object' && MODELS[s.stage]) {
-      return { ...s, models: s.models || {}, sessions: s.sessions || {}, sent: s.sent || [], cost: Number(s.cost) || 0 };
+      return { ...s, models: s.models || {}, efforts: s.efforts || {}, sessions: s.sessions || {}, sent: s.sent || [], cost: Number(s.cost) || 0 };
     }
   } catch { /* reported below */ }
   return stop(`${file} can't be read. Fix it, or delete it to forget this topic's sessions and cost; your answers aren't in it`);
@@ -240,15 +248,17 @@ function settings() {
 }
 
 const WARNINGS = { contradiction: 'contradiction', unplaced: 'answer not placed', refusal: 'prep.js refused' };
-const RESULT = {
+const MORE = {
+  type: 'boolean',
+  description: 'Would you have more questions if the user accepted every recommendation that is still open?',
+};
+/** What the model returns. Only grilling says whether more questions would follow. */
+const resultSchema = (stage) => ({
   type: 'object',
   additionalProperties: false,
-  required: ['more_questions', 'warnings'],
+  required: [...(stage === 'grilling' ? ['more_questions'] : []), 'warnings'],
   properties: {
-    more_questions: {
-      type: 'boolean',
-      description: 'Would you have more questions if the user accepted every recommendation that is still open?',
-    },
+    ...(stage === 'grilling' ? { more_questions: MORE } : {}),
     warnings: {
       type: 'array',
       description: 'Empty means: nothing beyond the files. Otherwise only what the user must read before answering.',
@@ -267,7 +277,7 @@ const RESULT = {
       },
     },
   },
-};
+});
 
 const LOOKUP = {
   lookup: {
@@ -280,7 +290,7 @@ const LOOKUP = {
 // Every agent type Claude Code brings along; allowing one doesn't refuse the rest.
 const OTHER_AGENTS = ['claude', 'claude-code-guide', 'Explore', 'general-purpose', 'Plan', 'statusline-setup', 'web-fetch'];
 
-function claudeArgs({ stage, docs, model, session, resume, dir, settingsFile }) {
+function claudeArgs({ stage, docs, model, effort, session, resume, dir, settingsFile }) {
   const skills = [stage, ...(docs ? ['grill-with-docs', 'domain-modeling'] : [])].map(skillDir);
   const script = scriptForModel();
   const spellings = [...new Set([script, slashes(SCRIPT), `"${slashes(SCRIPT)}"`])];
@@ -302,6 +312,7 @@ function claudeArgs({ stage, docs, model, session, resume, dir, settingsFile }) 
   return [
     '-p', '--output-format', 'stream-json', '--verbose',
     '--model', model,
+    ...(effort ? ['--effort', effort] : []),
     resume ? '--resume' : '--session-id', session,
     '--setting-sources', '', '--settings', settingsFile, '--strict-mcp-config',
     '--permission-mode', 'dontAsk',
@@ -310,17 +321,28 @@ function claudeArgs({ stage, docs, model, session, resume, dir, settingsFile }) 
     '--disallowedTools', ...deny,
     ...skills.flatMap((d) => ['--plugin-dir', d]),
     ...(stage === 'grilling' ? ['--agents', JSON.stringify(LOOKUP)] : []),
-    '--json-schema', JSON.stringify(RESULT),
+    '--json-schema', JSON.stringify(resultSchema(stage)),
   ];
 }
 
-/** What to tell the model. The rules for a headless run live in the skills. */
+/** The rules that only hold when this command runs a skill, not when a user does. */
+const headlessRules = (stage) => ['Nobody can answer in chat, so:',
+  '- Return the structured result instead of a message. An empty warnings list is normal.',
+  '- What you would ask the user in chat goes through the script, as a question. If it is about one of their answers, it is a warning.',
+  '- Use Bash only to run the script, as a call of its own. Read and search with Read, Grep and Glob.',
+  '- When a command is refused, only that command is: the script still works, so run it and finish the round. If the refused command would have settled something, ask it as a question.',
+  '- Leave files starting with a dot alone; this command keeps its notes there.',
+  ...(stage === 'grilling' ? ['- The Sonnet lookup is the `lookup` agent; no other agent is available.'] : []),
+].join('\n');
+
+/** What to tell the model. */
 function promptFor({ stage, docs, resume, kind, dir, cwd }) {
   const topic = slashes(dir);
   const skill = docs ? 'grill-with-docs' : stage;
   const parts = [];
   if (!resume) parts.push(`/${skill}:${skill} Headless run.`);
   else parts.push('Headless run.', ...(docs ? ['Also keep the docs up to date, with the domain-modeling:domain-modeling skill.'] : []));
+  if (!resume) parts.push(headlessRules(stage));
   parts.push(`Topic folder: ${topic}`);
   parts.push(`Script: node ${scriptForModel()} (use this path wherever a skill names prep.js)`);
   // The user's CLAUDE.md is kept out of these runs; this is the topics' own version.
@@ -446,9 +468,9 @@ function callClaude(args, prompt, cwd, run) {
 const dollars = (n) => `$${n.toFixed(n < 0.1 ? 3 : 2)}`;
 
 /** Checks the model's result; null when it's missing or malformed. */
-function readResult(result) {
+function readResult(result, stage) {
   const r = result && result.structured_output;
-  if (!r || typeof r.more_questions !== 'boolean' || !Array.isArray(r.warnings)) return null;
+  if (!r || (stage === 'grilling' && typeof r.more_questions !== 'boolean') || !Array.isArray(r.warnings)) return null;
   return r.warnings.every((w) => w && WARNINGS[w.kind] && typeof w.text === 'string') ? r : null;
 }
 
@@ -525,6 +547,7 @@ async function round(ctx, { stage, resume, kind, docs, before }) {
   const last = state.sessions[stage];
   const session = resume ? last.id : crypto.randomUUID();
   const model = state.models[stage] || MODELS[stage];
+  const effort = state.efforts[stage] || EFFORTS[stage];
 
   const settingsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prep-'));
   const settingsFile = path.join(settingsDir, 'settings.json');
@@ -538,14 +561,14 @@ async function round(ctx, { stage, resume, kind, docs, before }) {
   const undo = JSON.stringify(state);
   try {
     fs.writeFileSync(settingsFile, JSON.stringify(settings()), { mode: 0o600 });
-    const args = claudeArgs({ stage, docs, model, session, resume, dir, settingsFile });
+    const args = claudeArgs({ stage, docs, model, effort, session, resume, dir, settingsFile });
     findClaude(); // before the round is marked, so a missing claude isn't an interruption
     // Saved first: the session can be found even if this process is killed.
     state.stage = stage;
     state.sessions[stage] = resume ? last : { id: session, cost: 0 };
     state.round = { stage, docs };
     saveState(dir, state);
-    say(`${stage === 'grilling' ? 'Grilling' : 'Fact-prep'}, ${model}, ${resume ? 'resumed' : 'new'} session`);
+    say(`${stage === 'grilling' ? 'Grilling' : 'Fact-prep'}, ${model}, ${effort ? `${effort} effort, ` : ''}${resume ? 'resumed' : 'new'} session`);
     if (first) say(`Working folder: ${cwd}`);
     done = await callClaude(args, promptFor({ stage, docs, resume, kind, dir, cwd }), cwd, run);
   } finally {
@@ -573,7 +596,7 @@ async function round(ctx, { stage, resume, kind, docs, before }) {
   }
   const cost = () => say(`Estimated cost: ${spent === null ? 'unknown for this round' : `${dollars(spent)} this round`}, ${dollars(state.cost)} for the topic`);
 
-  const answer = readResult(result);
+  const answer = readResult(result, stage);
   const failed = stopped || code !== 0 || !result || result.is_error || !answer || !recorded;
   if (failed) {
     reportChangedAnswers(dir, given);
@@ -609,7 +632,7 @@ async function round(ctx, { stage, resume, kind, docs, before }) {
     say('Not recorded, and the model didn\'t say why; it goes out again with the next round:');
     for (const l of left) say(`  ${l}`);
   }
-  say(answer.more_questions
+  if (stage === 'grilling') say(answer.more_questions
     ? 'If you accept every recommendation: more questions would follow.'
     : `If you accept every recommendation: no more questions.${drafted(dir) ? ' Your answers are then recorded without another model round.'
       : /^Open: [QGV]/.test(after.line) ? ' Recording your answers still takes a model round.' : ''}`);
@@ -687,16 +710,16 @@ async function main() {
   /** @type {any} */
   const state = loadState(dir) || {
     stage: has('grilling.md') ? 'grilling' : 'fact-prep',
-    models: {}, sessions: {}, round: null, sent: [], cwd: process.cwd(), cost: 0,
+    models: {}, efforts: {}, sessions: {}, round: null, sent: [], cwd: process.cwd(), cost: 0,
   };
-  if (!hasSession(state)) state.cwd = process.cwd(); // --model may have saved an earlier one
+  if (!hasSession(state)) state.cwd = process.cwd(); // --model or --effort may have saved an earlier one
   const ctx = { dir, state, run };
   const now = status(dir, true);
   const startGrilling = o.grill && state.stage === 'fact-prep' && !state.round;
-  if (o.model) {
-    state.models[startGrilling ? 'grilling' : state.stage] = o.model;
-    saveState(dir, state);
-  }
+  const target = startGrilling ? 'grilling' : state.stage;
+  if (o.model) state.models[target] = o.model;
+  if (o.effort) state.efforts[target] = o.effort;
+  if (o.model || o.effort) saveState(dir, state);
   const canResume = (stage) => state.sessions[stage]
     || stop(`There is no earlier ${stage} session to resume. Run the same command without --resume`);
   const docsFor = (stage) => {

@@ -22,12 +22,13 @@ Write what the topic is about in `context.md`, with paths to anything worth read
 echo "Raise the upload retry limit. See docs/uploads.md" | claude-fact-prep topics/retry-limit
 ```
 
-The model writes facts, assumptions (`Assumed: ...`) and questions, and the command waits. Fact-prep
+The model writes facts and questions, and the command waits. A fact it looked up cites its source;
+one without a source is for you to check. Nothing counts as settled until you tick it. Fact-prep
 doesn't ask how to build anything; design choices come up in grilling. Read and answer in the Prep panel,
 then press Enter in the terminal: your answers go to the same session, which still has its context
 and its cache. When there is nothing new to send, it says what is open and costs nothing.
 
-When the model would have no more questions if you accepted every recommendation, it also drafts the
+In grilling, when the model would have no more questions if you accepted every recommendation, it also drafts the
 fact each one would become, shown under its question. Accept them all and press Enter: the drafts
 become ticked facts without calling the model. Any other answer, a correction or a comment drops the
 drafts, and your answers go to the model as usual.
@@ -42,6 +43,7 @@ same session.
 | `--fresh` | Start a new session for this run. |
 | `--resume` | Resume the stage's last session. This is the default; with the flag, it stops if there is none. |
 | `--model <name>` | Use this model for the stage, now and in later runs. |
+| `--effort <level>` | `low`, `medium`, `high`, `xhigh` or `max` for the stage, now and in later runs. |
 | `--docs` | Let grilling also update `CONTEXT.md` and `docs/adr/`, through `grill-with-docs`. |
 
 Fact-prep and grilling each run in one session of their own.
@@ -69,13 +71,14 @@ don't apply. The `deny` rules, `env` and sign-in settings in your user `settings
 
 The model for each stage is in flux. The current defaults:
 
-| Stage | Model |
-| --- | --- |
-| Fact-prep | Sonnet |
-| Grilling | Sonnet, also for lookups |
-| Verify | Opus, which you pick yourself when you open the session |
+| Stage | Model | Effort |
+| --- | --- | --- |
+| Fact-prep | Haiku | High |
+| Grilling | Sonnet, also for lookups | Claude Code's default |
+| Verify | Opus, which you pick yourself when you open the session | Yours |
 
-`--model` changes it for one topic's fact-prep or grilling.
+`--model` and `--effort` change it for one topic's fact-prep or grilling. Haiku costs five times as
+much per token once a prompt passes 100,000 tokens; `--fresh` starts a long topic over in a new session.
 
 ### Calling it `claude-fact-prep`
 
@@ -174,6 +177,9 @@ This repo doesn't place the skills. Copy `skills/fact-prep/`, `skills/grilling/`
   If you put it elsewhere, change the path in the `SKILL.md` files.
 - **`grilling` replaces Matt Pocock's `grilling`.** Same name on purpose, so `grill-with-docs`
   and `wayfinder` reach it. Without a `facts.md` it grills from the conversation, as his does.
+
+`prep.js` refuses a fact that cites a file or line that doesn't exist, as in `(src: upload.ts:40-62)`.
+It looks for the path from the folder it runs in, so start your own sessions in the project's root.
 
 `prep.js` needs Node 18+ and nothing else. The command also needs `claude` on the PATH, logged in.
 
